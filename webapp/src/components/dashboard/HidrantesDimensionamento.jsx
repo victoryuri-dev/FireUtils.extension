@@ -45,22 +45,24 @@ function Tabela({ children }) {
     </div>
   );
 }
-function TH({ children, right, center, w }) {
+// `secundaria`: coluna que some quando a tabela fica estreita (dockpane
+// pequena) — fica só o essencial. Ver ".hiddim-col-sec" no App.css.
+function TH({ children, right, center, w, secundaria }) {
   const alinhamento = right ? "right" : center ? "center" : "left";
   return (
-    <th style={w ? { width: w } : undefined} className={`hiddim-th hiddim-align-${alinhamento}`}>
+    <th style={w ? { width: w } : undefined} className={`hiddim-th hiddim-align-${alinhamento} ${secundaria ? "hiddim-col-sec" : ""}`}>
       {children}
     </th>
   );
 }
-function TD({ children, red, green, bold, muted, right, center, mono }) {
+function TD({ children, red, green, bold, muted, right, center, mono, secundaria }) {
   const alinhamento = right ? "right" : center ? "center" : "left";
   const cor = red ? "red" : green ? "green" : muted ? "muted" : "normal";
   return (
     <td
       className={`hiddim-td hiddim-align-${alinhamento} hiddim-cor-${cor} ${bold ? "hiddim-bold" : ""} ${
         mono ? "hiddim-mono" : ""
-      }`}
+      } ${secundaria ? "hiddim-col-sec" : ""}`}
     >
       {children}
     </td>
@@ -101,9 +103,10 @@ function THSigla({ sigla, tip, align = "center" }) {
 
 // ── Verificação do Hidrante Mais Desfavorável ────────────────────────────
 function situacaoHidrante(indice, total) {
-  if (indice === 0) return { texto: "1º Hidrante Mais Desfavorável", classe: "hiddim-situacao-red" };
-  if (indice === 1) return { texto: "2º Hidrante Mais Desfavorável", classe: "hiddim-situacao-amber" };
-  if (indice === total - 1) return { texto: "Hidrante Mais Favorável", classe: "hiddim-situacao-neutro" };
+  // `curto`: versão para tabela estreita (ver .hiddim-situacao-curto).
+  if (indice === 0) return { texto: "1º Hidrante Mais Desfavorável", curto: "1º Desfav.", classe: "hiddim-situacao-red" };
+  if (indice === 1) return { texto: "2º Hidrante Mais Desfavorável", curto: "2º Desfav.", classe: "hiddim-situacao-amber" };
+  if (indice === total - 1) return { texto: "Hidrante Mais Favorável", curto: "Favorável", classe: "hiddim-situacao-neutro" };
   return null;
 }
 
@@ -143,7 +146,7 @@ export function VerificacaoHidranteDesfavoravel({ ranking }) {
           <tr>
             <TH w={32}></TH>
             <TH>Hidrante</TH>
-            <TH right>
+            <TH right secundaria>
               <THSigla sigla="Perda de carga" align="end" tip="Perda de Carga Total = perda de carga (J) + desnível (∆Z) — usada só para ranquear os hidrantes. O 1º e o 2º mais desfavoráveis recebem a marcha de cálculo completa, com equilíbrio hidráulico, no restante desta etapa." />
             </TH>
             <TH center>Situação</TH>
@@ -158,9 +161,14 @@ export function VerificacaoHidranteDesfavoravel({ ranking }) {
                   <BotaoLocalizar eids={h.rota} />
                 </td>
                 <TD bold>{h.id}</TD>
-                <TD right bold mono>{fmca(h.score)}</TD>
+                <TD right bold mono secundaria>{fmca(h.score)}</TD>
                 <td className="hiddim-td hiddim-align-center">
-                  {situacao ? <span className={`hiddim-situacao ${situacao.classe}`}>{situacao.texto}</span> : <span className="hiddim-td-vazio">—</span>}
+                  {situacao ? (
+                    <span className={`hiddim-situacao ${situacao.classe}`}>
+                      <span className="hiddim-situacao-longo">{situacao.texto}</span>
+                      <span className="hiddim-situacao-curto">{situacao.curto}</span>
+                    </span>
+                  ) : <span className="hiddim-td-vazio">—</span>}
                 </td>
               </tr>
             );
@@ -209,7 +217,10 @@ export function ResumoExecutivo({ d }) {
     },
   ];
 
+  // O wrapper é o container da media query: em tela estreita os dois cards
+  // ficam um abaixo do outro (ver App.css).
   return (
+    <div className="hiddim-resumo-wrap">
     <div className="hiddim-resumo-grid">
       {cards.map((c) => (
         <Cartao key={c.id}>
@@ -230,6 +241,7 @@ export function ResumoExecutivo({ d }) {
           </div>
         </Cartao>
       ))}
+    </div>
     </div>
   );
 }
@@ -284,7 +296,7 @@ export function VerificacaoVelocidade({ d, limites }) {
           <tr>
             <TH w={32}></TH>
             <TH>Trecho</TH>
-            <TH>DN</TH>
+            <TH secundaria>DN</TH>
             <TH>Velocidade</TH>
           </tr>
         </thead>
@@ -295,7 +307,7 @@ export function VerificacaoVelocidade({ d, limites }) {
                 <BotaoLocalizar eids={l.eids} />
               </td>
               <TD bold>{l.label}</TD>
-              <TD mono muted>DN{Number(l.dn).toFixed(0)}</TD>
+              <TD mono muted secundaria>DN{Number(l.dn).toFixed(0)}</TD>
               <td className="hiddim-td">
                 <VelChip v={l.v} limite={l.vLimite} />
               </td>
@@ -319,55 +331,65 @@ export function VerificacaoVelocidade({ d, limites }) {
 }
 
 // ── Perdas de Carga por Trecho ───────────────────────────────────────────
-function MiniStat({ label, destaque, val }) {
-  return (
-    <div className="hiddim-ministat">
-      <div className="hiddim-ministat-label">{label}</div>
-      <div className={`hiddim-ministat-val ${destaque ? "hiddim-ministat-destaque" : ""}`}>{val}</div>
-    </div>
-  );
-}
-
+// Um diâmetro do trecho, apresentado como a "composição do comprimento":
+// tubo reto + conexões/acessórios (Leq) = comprimento total, e então a perda
+// de carga. Os itens de conexões/acessórios abrem sob demanda — o total de
+// cada um já aparece na linha de cima.
 function SegmentoTrecho({ seg }) {
+  const [aberto, setAberto] = useState(false);
+  const itens = seg.acessorios || [];
   return (
     <div className="hiddim-segmento">
-      <div className="hiddim-segmento-topo">
-        <span className="hiddim-dn-badge">DN{Number(seg.d_mm).toFixed(0)}</span>
-        <span className="hiddim-segmento-tubo">
-          Tubo reto: <strong>{f4(seg.L)} m</strong>
-        </span>
+      <span className="hiddim-dn-badge">DN{Number(seg.d_mm).toFixed(0)}</span>
+
+      <div className="hiddim-comp">
+        <div className="hiddim-comp-linha">
+          <span className="hiddim-comp-rotulo">Tubo reto</span>
+          <span className="hiddim-comp-valor">{f4(seg.L)} m</span>
+        </div>
+        <div className="hiddim-comp-linha">
+          <span className="hiddim-comp-rotulo">
+            Conexões e acessórios <span className="hiddim-comp-sigla">Leq</span>
+          </span>
+          <span className="hiddim-comp-valor">{f4(seg.Leq)} m</span>
+        </div>
+
+        {itens.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="hiddim-comp-toggle"
+              onClick={() => setAberto((v) => !v)}
+              aria-expanded={aberto}
+            >
+              {aberto ? "Ocultar itens" : `Ver ${itens.length} ${itens.length === 1 ? "item" : "itens"}`}
+              <Icon svg={chevronDownSvg} className={`hiddim-expand-icon ${aberto ? "hiddim-expand-icon-aberto" : ""}`} />
+            </button>
+            {aberto && (
+              <ul className="hiddim-comp-itens">
+                {itens.map((a, i) => (
+                  <li key={i} className="hiddim-item">
+                    <span className="hiddim-item-nome">
+                      {a.nome}
+                      <span className="hiddim-item-sub">{a.qtd} × {f2(a.leq_unit)} m</span>
+                    </span>
+                    <span className="hiddim-item-val">{f2(a.leq_tot)} m</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+
+        <div className="hiddim-comp-linha hiddim-comp-total">
+          <span className="hiddim-comp-rotulo">Comprimento total</span>
+          <span className="hiddim-comp-valor">{f4(seg.Ltotal)} m</span>
+        </div>
       </div>
 
-      {seg.acessorios.length > 0 && (
-        <div className="hiddim-segmento-acessorios">
-          <div className="hiddim-segmento-acessorios-titulo">Conexões e Acessórios (perda localizada)</div>
-          <Tabela>
-            <thead>
-              <tr>
-                <TH>Componente</TH>
-                <TH center w={52}>Qtd</TH>
-                <TH right>Leq unit.</TH>
-                <TH right>Leq total</TH>
-              </tr>
-            </thead>
-            <tbody>
-              {seg.acessorios.map((a, i) => (
-                <tr key={i}>
-                  <TD>{a.nome}</TD>
-                  <TD center bold>{a.qtd}</TD>
-                  <TD right mono muted>{f2(a.leq_unit)} m</TD>
-                  <TD right mono bold>{f2(a.leq_tot)} m</TD>
-                </tr>
-              ))}
-            </tbody>
-          </Tabela>
-        </div>
-      )}
-
-      <div className="hiddim-ministat-grid">
-        <MiniStat label="Comp. Equivalente (Leq)" val={`${f4(seg.Leq)} m`} />
-        <MiniStat label="Comp. Total (Ltotal)" val={`${f4(seg.Ltotal)} m`} />
-        <MiniStat label="Perda de Carga do Trecho (J)" destaque val={fmca(seg.J)} />
+      <div className="hiddim-perda">
+        <span className="hiddim-perda-rotulo">Perda de carga do trecho</span>
+        <strong className="hiddim-perda-valor">{fmca(seg.J)}</strong>
       </div>
     </div>
   );
@@ -412,13 +434,31 @@ export function PerdasPorTrecho({ d }) {
 // (payload.dimensionamento, ver bridge.js) e `limites` os limites
 // normativos de velocidade (payload.limites).
 export default function HidrantesDimensionamento({ d, limites }) {
+  // O resultado principal (hidrantes mais desfavoráveis e ponto de operação)
+  // fica no box "Resultados do dimensionamento" da página — ver
+  // ResultadoPrincipal e SistemaHidrantesPage.jsx.
   return (
     <>
-      <VerificacaoHidranteDesfavoravel ranking={d.ranking_hidrantes} />
-      <VerificacaoVelocidade d={d} limites={limites} />
+      {/* Grupo das verificações: ranking dos hidrantes e velocidade por trecho. */}
+      <div className="hid-grupo">
+        <VerificacaoHidranteDesfavoravel ranking={d.ranking_hidrantes} />
+        <VerificacaoVelocidade d={d} limites={limites} />
+      </div>
+      <div className="hid-grupo">
+        <PerdasPorTrecho d={d} />
+      </div>
+    </>
+  );
+}
+
+// ── Resultado principal: os dois hidrantes mais desfavoráveis e o ponto de
+// operação do sistema (Ht/Qt), para ir dentro do box de resultados.
+export function ResultadoPrincipal({ d }) {
+  return (
+    <>
       <ResumoExecutivo d={d} />
+      <h4 className="hiddim-secao-titulo">Ponto de operação do sistema</h4>
       <ResultadoHidraulico d={d} />
-      <PerdasPorTrecho d={d} />
     </>
   );
 }

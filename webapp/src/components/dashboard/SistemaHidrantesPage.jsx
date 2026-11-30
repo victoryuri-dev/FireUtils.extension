@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "../Icon";
 import Loader from "../Loader";
 import { postToHost, escutarMensagensDoHost, BridgeMessageTypes } from "../../lib/bridge";
@@ -8,9 +8,10 @@ import { dadosHidrantes, divisoesComCargaDaEstrutura, sistemasAtivos } from "../
 import { calcPotenciaBomba } from "../../lib/hidrantesCalc";
 import { sugerirClassificacao } from "../../lib/hidrantesClassificacao";
 import * as normaHidrantesMA from "../../lib/normaHidrantesMA";
-import HidrantesDimensionamento from "./HidrantesDimensionamento";
+import HidrantesDimensionamento, { ResultadoPrincipal } from "./HidrantesDimensionamento";
 import HidrantesBomba from "./HidrantesBomba";
 import HidrantesMapeamento, { TITULO_FALHA_MAPEAMENTO } from "./HidrantesMapeamento";
+import HidrantesInstrucaoModal from "./HidrantesInstrucaoModal";
 import MaterialConexaoSelector from "./MaterialConexaoSelector";
 import { fmtNum } from "../../lib/numero";
 import hydrantIconSvg from "../../assets/icons/hydrant-icon.svg?raw";
@@ -127,12 +128,30 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
   // Mapeamento da rede (ex-botão "Mapear trechos"): o usuário clica nos
   // elementos no Revit; `instrucao` é o passo atual vindo do Python.
   const [mapeando, setMapeando] = useState(false);
-  const [instrucaoMapeamento, setInstrucaoMapeamento] = useState("");
+  // Passo atual vindo do Python: { instrucao, titulo, acao, dica } — alimenta
+  // o popup (HidrantesInstrucaoModal) e o aviso do cartão Referências.
+  const [progresso, setProgresso] = useState(null);
+  // Popup fechado pelo usuário (cancelando): volta a abrir no próximo passo.
+  const [popupFechado, setPopupFechado] = useState(false);
+  const cancelandoRef = useRef(false);
+  // Trocar o Tipo do sistema com as referências já identificadas dimensiona
+  // sozinho assim que a classificação é aplicada no Revit. `dimensionarRef`
+  // guarda sempre a versão atual de dimensionar() (o listener da bridge é
+  // criado uma vez só e enxergaria um estado velho).
+  const dimensionarAposAplicarRef = useRef(false);
+  const dimensionarRef = useRef(null);
   const [mapeamentoPendente, setMapeamentoPendente] = useState(null);
   const [inconsistenciaMapeamento, setInconsistenciaMapeamento] = useState(null);
-  const [trechosMapeados, setTrechosMapeados] = useState(null);
+  // RTI/bomba/famílias de válvula salvas no projeto (reaproveitadas por
+  // "Mapear Trechos") e qual delas está sendo trocada no Revit agora.
+  const [referencias, setReferencias] = useState(null);
+  // Enquanto "Dimensionar" está rodando o processo completo (mapear a rede →
+  // calcular), guarda o token da sessão; o resultado do mapeamento usa isso
+  // para seguir direto para o cálculo. null = nenhum processo em andamento.
+  const fluxoDimensionarRef = useRef(null);
+  const [atualizandoReferencia, setAtualizandoReferencia] = useState(null);
   // Combinações (tipo de tubo, diâmetros) por etapa, pro seletor de
-  // material/sistema de conexão (MaterialConexaoSelector) — vem do
+  // material (MaterialConexaoSelector) — vem do
   // resultado do último "Mapear Trechos" (vivo) ou, depois de reabrir o
   // projeto, de HIDRANTES_DIMENSIONAMENTO (cache).
   const [pipeTypesPorEtapa, setPipeTypesPorEtapa] = useState(null);
@@ -176,8 +195,30 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
 
   useEffect(() => {
     recarregar();
+    postToHost(BridgeMessageTypes.GET_HIDRANTES_REFERENCIAS, {});
     return escutarMensagensDoHost((mensagem) => {
       if (!mensagem) return;
+
+      if (mensagem.type === BridgeMessageTypes.HIDRANTES_REFERENCIAS) {
+        cancelandoRef.current = false;
+        setAtualizandoReferencia(null);
+        const p = mensagem.payload || {};
+        if (p.ok) {
+          setReferencias(p);
+        } else {
+          // Falha ou cancelamento no meio: o que já foi identificado ficou salvo.
+          postToHost(BridgeMessageTypes.GET_HIDRANTES_REFERENCIAS, {});
+          if (p.categoria !== "cancelado") {
+            adicionarToast?.({
+              tipo: "erro",
+              titulo: "Não foi possível atualizar a referência",
+              mensagem: p.erro,
+              duracaoMs: 9000,
+            });
+          }
+        }
+        return;
+      }
 
       if (mensagem.type === BridgeMessageTypes.HIDRANTES_DIMENSIONAMENTO) {
         setCarregando(false);
@@ -189,6 +230,8 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
       if (mensagem.type === BridgeMessageTypes.HIDRANTES_CLASSIFICACAO_SAVED) {
         setAplicando(false);
         const { ok, erro } = mensagem.payload || {};
+        const dimensionarAgora = dimensionarAposAplicarRef.current;
+        dimensionarAposAplicarRef.current = false;
         if (!ok) {
           adicionarToast?.({
             tipo: "erro",
@@ -201,18 +244,26 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
         // Sucesso muda o que está gravado no Project Information — recarrega
         // pra "Sistema Classificado" refletir a classificação recém-aplicada.
         recarregar();
+        if (dimensionarAgora) dimensionarRef.current?.();
         return;
       }
 
       if (mensagem.type === BridgeMessageTypes.HIDRANTES_MAPEAR_PROGRESSO) {
-        setInstrucaoMapeamento(mensagem.payload?.instrucao || "");
+        setProgresso(mensagem.payload || null);
+        setPopupFechado(false);
         return;
       }
 
       if (mensagem.type === BridgeMessageTypes.HIDRANTES_MAPEAR_RESULTADO) {
+        cancelandoRef.current = false;
         setMapeando(false);
         const p = mensagem.payload || {};
+        // O mapeamento grava/atualiza a RTI e a bomba usadas.
+        postToHost(BridgeMessageTypes.GET_HIDRANTES_REFERENCIAS, {});
         if (p.ok && p.pendente) {
+          // Pausa para o usuário decidir; "Ignorar e continuar" retoma o
+          // processo, "Corrigi, dimensionar de novo" recomeça.
+          setDimensionando(false);
           setInconsistenciaMapeamento(null);
           setMapeamentoPendente(p);
           return;
@@ -220,18 +271,23 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
         setMapeamentoPendente(null);
         if (p.ok) {
           setInconsistenciaMapeamento(null);
-          setTrechosMapeados(p.trechos || []);
           if (p.pipe_types_por_etapa) setPipeTypesPorEtapa(p.pipe_types_por_etapa);
+          const fluxo = fluxoDimensionarRef.current;
+          if (fluxo) {
+            // Mapeamento concluído dentro do "Dimensionar": segue para o cálculo.
+            postToHost(BridgeMessageTypes.DIMENSIONAR_HIDRANTES, { accessToken: fluxo.token });
+            return;
+          }
           adicionarToast?.({
             tipo: "sucesso",
             titulo: "Rede mapeada",
-            mensagem: p.ignorados
-              ? `${p.ignorados} inconsistência(s) ignorada(s). Se já dimensionou, dimensione de novo.`
-              : "Se já dimensionou, dimensione de novo para refletir o novo mapeamento.",
-            duracaoMs: 7000,
+            duracaoMs: 5000,
           });
           return;
         }
+        // Qualquer falha ou cancelamento encerra o processo de dimensionar.
+        fluxoDimensionarRef.current = null;
+        setDimensionando(false);
         if (p.categoria === "cancelado") return;
         if (p.categoria === "inconsistencia") {
           setInconsistenciaMapeamento({ erro: p.erro, itens: p.itens || [] });
@@ -247,6 +303,7 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
       }
 
       if (mensagem.type === BridgeMessageTypes.HIDRANTES_DIMENSIONAR_RESULTADO) {
+        fluxoDimensionarRef.current = null;
         setDimensionando(false);
         const { ok, erro, categoria } = mensagem.payload || {};
         if (!ok) {
@@ -271,38 +328,94 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
   // O cálculo roda no servidor, que só atende com a sessão do usuário. O
   // token vai junto de cada pedido (e não guardado do lado do Revit) porque
   // aqui o supabase-js já o mantém renovado.
-  function mapear() {
-    setMapeando(true);
-    setInstrucaoMapeamento("");
-    setMapeamentoPendente(null);
-    setInconsistenciaMapeamento(null);
-    postToHost(BridgeMessageTypes.MAPEAR_TRECHOS, {});
+  // Token da sessão para o cálculo. Sem ele nem começa: o processo todo
+  // precisa de internet, e é melhor avisar antes de pedir cliques no Revit.
+  async function tokenDaSessao() {
+    const { data } = (await supabase?.auth.getSession()) ?? {};
+    const token = data?.session?.access_token ?? null;
+    if (!token) {
+      adicionarToast?.({
+        tipo: "erro",
+        titulo: TITULO_FALHA_DIMENSIONAMENTO.sessao,
+        mensagem: "Entre na sua conta com internet para dimensionar.",
+        duracaoMs: 9000,
+      });
+    }
+    return token;
   }
 
-  function continuarMapeamento() {
+  function identificarReferencias() {
+    setAtualizandoReferencia("todas");
+    setProgresso(null);
+    setPopupFechado(false);
+    postToHost(BridgeMessageTypes.IDENTIFICAR_REFERENCIAS, {});
+  }
+
+  function atualizarReferencia(qual) {
+    setAtualizandoReferencia(qual);
+    setProgresso(null);
+    postToHost(BridgeMessageTypes.ATUALIZAR_REFERENCIA_HIDRANTE, { qual });
+  }
+
+  // O usuário decidiu ignorar as inconsistências leves: grava o mapeamento
+  // e, ao responder, o processo segue para o cálculo.
+  // O popup só abre quando o usuário precisa agir no Revit; nesse caso o
+  // cartão Referências não repete a instrução.
+  // Python anterior ao popup não manda `acao`: aí vale como clique tudo que
+  // não for aviso de "trabalhando" (Percorrendo/Usando/Gravando…).
+  const acaoDoPasso =
+    progresso?.acao ??
+    (progresso?.instrucao && !/^(Percorrendo|Usando|Gravando|Elemento selecionado)/.test(progresso.instrucao)
+      ? "clique"
+      : "processando");
+  const popupAberto =
+    (mapeando || !!atualizandoReferencia) && !popupFechado &&
+    (acaoDoPasso === "clique" || acaoDoPasso === "selecao");
+
+  // Botão fechar do popup: cancela a seleção no Revit (como o Esc). Se o
+  // Revit não responder em alguns segundos, avisa para cancelar nele.
+  function cancelarSelecao() {
+    setPopupFechado(true);
+    cancelandoRef.current = true;
+    postToHost(BridgeMessageTypes.CANCELAR_SELECAO_REVIT, {});
+    setTimeout(() => {
+      if (!cancelandoRef.current) return;
+      adicionarToast?.({
+        tipo: "erro",
+        titulo: "Não foi possível cancelar pelo painel",
+        mensagem: "Pressione Esc no Revit.",
+        duracaoMs: 8000,
+      });
+    }, 3000);
+  }
+
+  async function continuarMapeamento() {
+    const token = await tokenDaSessao();
+    if (!token) return;
+    fluxoDimensionarRef.current = { token };
+    setDimensionando(true);
     setMapeando(true);
-    setInstrucaoMapeamento("Gravando o mapeamento…");
+    setProgresso({ instrucao: "Gravando o mapeamento…", acao: "processando" });
     setMapeamentoPendente(null);
     postToHost(BridgeMessageTypes.CONTINUAR_MAPEAMENTO, {});
   }
 
-  // Rede mapeada com sucesso (trechos salvos) — ver mesmo cálculo em
-  // HidrantesMapeamento.jsx (jaMapeado). Sem isso, o cache 'rotas' que
-  // "Dimensionar Hidrantes" lê do lado Python nem existe ainda (ou está
-  // desatualizado, de um mapeamento anterior barrado por inconsistência),
-  // então o botão fica bloqueado e a seção de resultados escondida — ver
-  // uso abaixo.
-  const trechosAtuais = trechosMapeados ?? resposta?.mapeamento;
-  const mapeamentoOk = trechosAtuais?.length > 0;
-
+  // Cada dimensionamento refaz o mapeamento inteiro (referências salvas,
+  // válvulas, rotas, perdas de carga, numeração dos hidrantes) para nada
+  // ficar de fora, e só então calcula. Inconsistência de conexão interrompe
+  // aqui e pede para corrigir e dimensionar de novo.
   async function dimensionar() {
-    if (!mapeamentoOk) return;
+    const token = await tokenDaSessao();
+    if (!token) return;
+    fluxoDimensionarRef.current = { token };
     setDimensionando(true);
-    const { data } = (await supabase?.auth.getSession()) ?? {};
-    postToHost(BridgeMessageTypes.DIMENSIONAR_HIDRANTES, {
-      accessToken: data?.session?.access_token ?? null,
-    });
+    setMapeando(true);
+    setProgresso(null);
+    setMapeamentoPendente(null);
+    setInconsistenciaMapeamento(null);
+    postToHost(BridgeMessageTypes.MAPEAR_TRECHOS, {});
   }
+  dimensionarRef.current = dimensionar;
 
   // Classificação (Tabela 3) calculada aqui, com os mesmos dados que o site
   // usa (área da estrutura vinculada + ocupação/carga de incêndio dos
@@ -335,6 +448,14 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
 
   async function aplicar(tipo, rti, tipoVariante) {
     setAplicando(true);
+    // Trocar o Tipo só redimensiona sozinho se o sistema JÁ foi dimensionado
+    // alguma vez (há resultado salvo) e as referências continuam
+    // identificadas (ver HIDRANTES_CLASSIFICACAO_SAVED). Na primeira vez, o
+    // usuário segue o roteiro até o botão Dimensionar.
+    dimensionarAposAplicarRef.current =
+      !!dimensionamento &&
+      !!referencias?.rti?.existe && !!referencias?.bomba?.existe &&
+      (referencias?.familiasValvula?.length ?? 0) > 0 && !dimensionando && !mapeando;
     // RTI não vai pro Project Information — o motor de cálculo nunca lê
     // RTI de lá (dimensiona o reservatório, não a rede hidráulica). Só o
     // que "Dimensionar Hidrantes"/"Mapear Trechos" de fato consomem.
@@ -529,8 +650,34 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
         })}
       </div>
 
+      {carregando && !resposta && (
+        <div className="tela-carregando">
+          <Loader size={40} />
+        </div>
+      )}
+
+      {resposta && !resposta.ok && <p className="vazio">{resposta.erro}</p>}
+
+      {/* Ordem sequencial: Referências → Classificação → Material → Dimensionar. */}
+      {etapa === 1 && resposta?.ok && (
+        <div className="hid-grupo">
+        <HidrantesInstrucaoModal progresso={progresso} aberto={popupAberto} onFechar={cancelarSelecao} />
+        <HidrantesMapeamento
+          mapeando={mapeando}
+          pendente={mapeamentoPendente}
+          inconsistencia={inconsistenciaMapeamento}
+          referencias={referencias}
+          atualizandoReferencia={atualizandoReferencia}
+          onAtualizarReferencia={atualizarReferencia}
+          onIdentificarReferencias={identificarReferencias}
+          onDimensionar={dimensionar}
+          onContinuar={continuarMapeamento}
+        />
+        </div>
+      )}
+
       {etapa === 1 && (
-      <div className="hid-secao">
+      <div className="hid-grupo">
         <Cartao titulo="Classificação do Sistema">
           {sugestao.opcoes.length === 0 ? (
             <p className="vazio">
@@ -557,25 +704,25 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
               {sugestao.opcoes.length > 1 && (
                 <div style={{ marginTop: 14, marginBottom: 14 }}>
                   <p className="hiddim-campo-label">A norma permite dois sistemas para esta ocupação, escolha qual adotar</p>
-                  <div className="hid-pills-linha" style={{ marginTop: 6 }}>
+                  <div className="hid-pills-linha hid-pills-linha-cheia" style={{ marginTop: 6 }}>
                     {sugestao.opcoes.map((op) => (
                       <Pill key={op.tipo} active={tipoEfetivo === op.tipo} onClick={() => escolherTipo(op)} disabled={aplicando}>
-                        Tipo {op.tipo} — RTI {op.rti} m³
+                        Tipo {op.tipo}
                       </Pill>
                     ))}
                   </div>
                 </div>
               )}
               {sugestao.opcoes.length === 1 && (
-                <div className="hid-pills-linha" style={{ marginTop: 14, marginBottom: 14 }}>
+                <div className="hid-pills-linha hid-pills-linha-cheia" style={{ marginTop: 14, marginBottom: 14 }}>
                   <Pill active onClick={() => escolherTipo(sugestao.opcoes[0])} disabled={aplicando}>
-                    Tipo {sugestao.opcoes[0].tipo} — RTI {sugestao.opcoes[0].rti} m³
+                    Tipo {sugestao.opcoes[0].tipo}
                   </Pill>
                 </div>
               )}
 
               {variantesDoTipoEfetivo.length > 1 && (
-                <div className="hid-pills-linha" style={{ marginBottom: 14 }}>
+                <div className="hid-pills-linha hid-pills-linha-cheia" style={{ marginBottom: 14 }}>
                   {variantesDoTipoEfetivo.map((v, i) => (
                     <Pill
                       key={i}
@@ -592,8 +739,10 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
               {classificacao && (
                 <div className="hiddim-stat-grid hiddim-stat-grid-3">
                   <div className="hiddim-stat-box">
-                    <div className="hiddim-stat-label">Tipo</div>
-                    <div className="hiddim-stat-val">Tipo {classificacao.tipo}</div>
+                    <div className="hiddim-stat-label">RTI</div>
+                    <div className="hiddim-stat-val">
+                      {rtiParaTipo(classificacao.tipo) != null ? `${rtiParaTipo(classificacao.tipo)} m³` : "—"}
+                    </div>
                   </div>
                   <div className="hiddim-stat-box">
                     <div className="hiddim-stat-label">Esguicho</div>
@@ -619,82 +768,52 @@ export default function SistemaHidrantesPage({ projeto, estrutura, onProjetoAtua
                   </div>
                 </div>
               )}
-
-              <p className="hid-nota-aviso">
-                Sempre que trocar o sistema, clique em "Dimensionar" novamente.
-              </p>
             </>
           )}
         </Cartao>
+        {/* Só existe tipo de tubo pra escolher o material depois de a rede ser
+            mapeada pelo menos uma vez (o 1º dimensionamento usa o padrão) —
+            antes disso fica oculto. */}
+        {resposta?.ok && pipeTypesPorEtapa && (
+          <MaterialConexaoSelector pipeTypesPorEtapa={pipeTypesPorEtapa} adicionarToast={adicionarToast} />
+        )}
       </div>
       )}
 
-      {carregando && !resposta && (
-        <div className="tela-carregando">
-          <Loader size={40} />
-        </div>
-      )}
-
-      {resposta && !resposta.ok && <p className="vazio">{resposta.erro}</p>}
-
       {etapa === 1 && resposta?.ok && (
         <>
-          {/* "Mapear Trechos" depende do Tipo já aplicado no Revit
-              (classificacao.tipo — o parâmetro de Project Information que o
-              bridge lê pra saber Qs/Pmin): sem isso, o próprio mapeamento
-              falharia no Revit pedindo pra classificar primeiro. Em vez de
-              deixar o RT descobrir isso só ao clicar, a seção nem aparece
-              até o Tipo estar identificado. */}
-          {classificacao?.tipo ? (
-            <>
-              <HidrantesMapeamento
-                mapeando={mapeando}
-                instrucao={instrucaoMapeamento}
-                pendente={mapeamentoPendente}
-                inconsistencia={inconsistenciaMapeamento}
-                trechos={trechosMapeados ?? resposta.mapeamento}
-                onMapear={mapear}
-                onContinuar={continuarMapeamento}
-              />
-              {/* Só existe tipo de tubo pra escolher material/conexão depois
-                  de mapear a rede pelo menos uma vez — antes disso fica
-                  oculto, em vez de mostrar um aviso/placeholder. */}
-              {mapeamentoOk && (
-                <MaterialConexaoSelector pipeTypesPorEtapa={pipeTypesPorEtapa} adicionarToast={adicionarToast} />
-              )}
-            </>
-          ) : (
-            <div className="hid-aviso" style={{ marginBottom: 14 }}>
-              Escolha e aplique o Tipo do sistema acima antes de mapear a rede.
+          <div className="hid-grupo">
+          {!classificacao?.tipo && (
+            <div className="hid-aviso">
+              Escolha e aplique o Tipo do sistema acima antes de dimensionar.
             </div>
           )}
-          <div className="se-pagina-header" style={{ marginBottom: 14 }}>
-            <p className="dashboard-subtitulo" style={{ margin: 0 }}>
-              Resultados do dimensionamento.
-            </p>
-            <button
-              type="button"
-              className="se-botao se-botao-accent se-pagina-header-botao"
-              onClick={dimensionar}
-              disabled={dimensionando || mapeando || !mapeamentoOk}
-              title={mapeamentoOk ? undefined : 'Mapeie a rede (acima) antes de dimensionar'}
-            >
-              {dimensionando ? "Dimensionando…" : dimensionamento ? "Dimensionar Novamente" : "Dimensionar Hidrantes"}
-            </button>
+          {/* Box dos resultados: título + botão de dimensionar no cabeçalho;
+              dentro, os dois hidrantes mais desfavoráveis e o ponto de
+              operação do sistema. As verificações detalhadas vêm abaixo. */}
+          <div className="cartao-info hid-resultados">
+            <div className="se-pagina-header" style={{ marginBottom: dimensionamento ? 20 : 12 }}>
+              <h3 style={{ margin: 0 }}>Resultados do dimensionamento</h3>
+              <button
+                type="button"
+                className="se-botao se-botao-accent se-pagina-header-botao"
+                onClick={dimensionar}
+                disabled={dimensionando || mapeando || !!atualizandoReferencia || !classificacao?.tipo}
+                title={classificacao?.tipo ? undefined : "Aplique o Tipo do sistema antes de dimensionar"}
+              >
+                {dimensionando ? "Dimensionando…" : dimensionamento ? "Dimensionar Novamente" : "Dimensionar Hidrantes"}
+              </button>
+            </div>
+            {dimensionamento ? (
+              <ResultadoPrincipal d={dimensionamento} />
+            ) : (
+              <p className="vazio" style={{ margin: 0 }}>
+                {resposta.erroDimensionamento || 'Nenhum dimensionamento encontrado. Clique em "Dimensionar Hidrantes" acima.'}
+              </p>
+            )}
           </div>
-          {/* Resultados (ou o placeholder de "nenhum dimensionamento ainda")
-              só fazem sentido com uma rede mapeada de verdade — sem isso o
-              cache 'rotas' que o dimensionamento lê nem existe, e mostrar
-              um resultado desatualizado (de um mapeamento anterior) ou o
-              placeholder confundiria o RT. A seção some até lá; a própria
-              HidrantesMapeamento acima já diz o que fazer. */}
-          {mapeamentoOk && (!dimensionamento ? (
-            <p className="vazio">
-              {resposta.erroDimensionamento || 'Nenhum dimensionamento encontrado. Clique em "Dimensionar Hidrantes" acima.'}
-            </p>
-          ) : (
-            <HidrantesDimensionamento d={dimensionamento} limites={limites} />
-          ))}
+          </div>
+          {dimensionamento && <HidrantesDimensionamento d={dimensionamento} limites={limites} />}
         </>
       )}
 

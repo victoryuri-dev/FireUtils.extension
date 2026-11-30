@@ -1,5 +1,5 @@
 import Icon from "../Icon";
-import Loader from "../Loader";
+import InfoTip from "../InfoTip";
 import { postToHost, BridgeMessageTypes } from "../../lib/bridge";
 import searchIconSvg from "../../assets/icons/search-icon.svg?raw";
 
@@ -8,7 +8,7 @@ import searchIconSvg from "../../assets/icons/search-icon.svg?raw";
 // aviso de erro: um tem a lista na própria página, o outro foi escolha do
 // usuário.
 export const TITULO_FALHA_MAPEAMENTO = {
-  requisito: "Falta um passo antes de mapear",
+  requisito: "Falta um passo antes de dimensionar",
   norma: "Não foi possível ler a norma",
   licenca: "Módulo não contratado",
   servidor: "Não foi possível mapear",
@@ -56,47 +56,164 @@ function ListaInconsistencias({ itens }) {
   );
 }
 
+const NOME_REFERENCIA = { rti: "Reservatório (RTI)", bomba: "Bomba de incêndio", valvula: "Válvula de hidrante" };
+
+/**
+ * Linha de uma referência (RTI ou bomba) salva no projeto: "Dimensionar"
+ * reaproveita a referência, sem pedir o clique de novo. A linha inteira é
+ * clicável e troca a referência no Revit; a lupa localiza o elemento
+ * salvo sem acionar a troca. À direita, o estado (Identificado / Não
+ * definido); no hover vira a ação ("Alterar referência" / "Definir
+ * referência").
+ */
+/** Lupa que localiza o elemento no Revit; sempre presente na linha, apagada
+ * quando ainda não há elemento salvo. */
+function LupaReferencia({ eids }) {
+  const ativa = eids?.length > 0;
+  return (
+    <button
+      type="button"
+      className="hiddim-localizar-btn"
+      disabled={!ativa}
+      onClick={() => localizar(eids)}
+      title={ativa ? "Ver no Revit" : "Sem elemento para localizar"}
+    >
+      <Icon svg={searchIconSvg} />
+    </button>
+  );
+}
+
+// Atenção: a propriedade NÃO pode se chamar `ref` — o React reserva esse nome
+// e não o repassa ao componente (a referência chegava sempre vazia).
+function BoxReferencia({ qual, referencia, atualizando, desabilitado, onAtualizar }) {
+  const ativa = atualizando === qual;
+  const encontrada = !!referencia?.existe;
+  const fem = qual === "valvula";
+  const estado = !referencia
+    ? (fem ? "Não definida" : "Não definido")
+    : !encontrada ? "Não encontrado" : (fem ? "Identificada" : "Identificado");
+  const acao = ativa ? "Selecionando…" : referencia ? "Alterar referência" : "Definir referência";
+
+  function acionar() {
+    if (!desabilitado) onAtualizar(qual);
+  }
+
+  return (
+    <div
+      role="button"
+      tabIndex={desabilitado ? -1 : 0}
+      aria-disabled={desabilitado}
+      className={`hid-ref-box ${desabilitado ? "hid-ref-box-desabilitado" : ""} ${ativa ? "hid-ref-box-ativa" : ""}`}
+      onClick={acionar}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          acionar();
+        }
+      }}
+    >
+      <span className="hid-ref-esq">
+        {/* Não aciona a troca da referência ao localizar. */}
+        <span className="hid-ref-lupa" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <LupaReferencia eids={encontrada ? referencia.eids : null} />
+        </span>
+        <span className="hid-ref-rotulo">{NOME_REFERENCIA[qual]}</span>
+      </span>
+      <span className={`hid-ref-estado ${!referencia || !encontrada ? "hid-ref-estado-alerta" : "hid-ref-estado-ok"} ${ativa ? "hid-ref-estado-ativa" : ""}`}>
+        <span className="hid-ref-estado-texto">{ativa ? acao : estado}</span>
+        {!ativa && <span className="hid-ref-estado-acao">{acao}</span>}
+      </span>
+    </div>
+  );
+}
+
+// Nada identificado ainda (sem RTI, bomba nem válvula): o cartão mostra só o
+// botão "Identificar referências" no cabeçalho, que leva as três de uma vez.
+function semReferencias(referencias) {
+  return !referencias?.rti && !referencias?.bomba &&
+    !(referencias?.familiasValvula?.length > 0) && !(referencias?.qtdValvulas > 0);
+}
+
+function ReferenciasSalvas({ referencias, atualizando, desabilitado, onAtualizar }) {
+  if (semReferencias(referencias)) return null;
+
+  const familias = referencias?.familiasValvula || [];
+  const qtdValvulas = referencias?.qtdValvulas || 0;
+  const valvula = familias.length > 0 || qtdValvulas > 0
+    ? {
+        existe: true,
+        eids: referencias?.eidsValvulas || [],
+      }
+    : null;
+
+  return (
+    <div className="hid-ref-grade">
+      {[
+        ["rti", referencias?.rti],
+        ["bomba", referencias?.bomba],
+        ["valvula", valvula],
+      ].map(([qual, referencia]) => (
+        <BoxReferencia
+          key={qual}
+          qual={qual}
+          referencia={referencia}
+          atualizando={atualizando}
+          desabilitado={desabilitado}
+          onAtualizar={onAtualizar}
+        />
+      ))}
+    </div>
+  );
+}
+
 /**
  * "Mapeamento da rede" — substitui o botão "Mapear trechos" da faixa do
  * Revit. O usuário clica na RTI e na bomba NO REVIT; enquanto isso a
- * dockpane diz o que fazer (`instrucao`). Estados:
+ * dockpane abre um popup com o que fazer (HidrantesInstrucaoModal). Estados:
  *   mapeando       esperando o usuário/o plugin (botão desligado)
  *   pendente       achou inconsistências que podem ser ignoradas
  *   inconsistencia a rede não fecha: lista do que corrigir, nada foi gravado
  *   trechos        resultado do último mapeamento (ou o salvo no projeto)
  */
 export default function HidrantesMapeamento({
-  mapeando, instrucao, pendente, inconsistencia, trechos, onMapear, onContinuar,
+  mapeando, pendente, inconsistencia, onDimensionar, onContinuar,
+  referencias, atualizandoReferencia, onAtualizarReferencia, onIdentificarReferencias,
 }) {
-  const jaMapeado = trechos?.length > 0;
-
   return (
-    <div className="cartao-info" style={{ marginBottom: 14 }}>
+    <div className="cartao-info">
       <div className="se-pagina-header" style={{ marginBottom: 0 }}>
-        <h3 style={{ margin: 0 }}>Mapeamento da Rede</h3>
-        <button
-          type="button"
-          className="se-botao se-botao-accent se-pagina-header-botao"
-          onClick={onMapear}
-          disabled={mapeando}
-        >
-          {mapeando ? "Mapeando…" : jaMapeado ? "Mapear Novamente" : "Mapear Trechos"}
-        </button>
+        <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+          Referências
+          <InfoTip
+            align="start"
+            text="Identifique os elementos essenciais para mapeamento e dimensionamento da rede de hidrantes."
+          />
+        </h3>
+        {semReferencias(referencias) && (
+          <button
+            type="button"
+            className="se-botao se-botao-accent se-pagina-header-botao"
+            onClick={onIdentificarReferencias}
+            disabled={mapeando || !!atualizandoReferencia}
+          >
+            {atualizandoReferencia ? "Identificando…" : "Identificar referências"}
+          </button>
+        )}
       </div>
 
-      {mapeando && (
-        <div className="hid-aviso" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Loader size={16} />
-          <span>{instrucao || "Preparando…"} (Esc no Revit cancela)</span>
-        </div>
-      )}
+      <ReferenciasSalvas
+        referencias={referencias}
+        atualizando={atualizandoReferencia}
+        desabilitado={mapeando || !!atualizandoReferencia}
+        onAtualizar={onAtualizarReferencia}
+      />
 
       {!mapeando && inconsistencia && (
         <div style={{ marginTop: 10 }}>
           <div className="hid-aviso">{inconsistencia.erro}</div>
           {inconsistencia.itens?.length > 0 && <ListaInconsistencias itens={inconsistencia.itens} />}
           <p className="hid-nota-aviso">
-            Corrija a tubulação no Revit (o botão localiza cada ponto) e mapeie de novo.
+            Corrija a tubulação no Revit (o botão localiza cada ponto) e dimensione de novo.
           </p>
         </div>
       )}
@@ -113,8 +230,8 @@ export default function HidrantesMapeamento({
             <button type="button" className="se-botao se-botao-accent" onClick={onContinuar}>
               Ignorar e continuar
             </button>
-            <button type="button" className="se-botao" onClick={onMapear}>
-              Corrigi, mapear de novo
+            <button type="button" className="se-botao" onClick={onDimensionar}>
+              Corrigi, dimensionar de novo
             </button>
           </div>
         </div>
@@ -127,13 +244,6 @@ export default function HidrantesMapeamento({
           segunda exibição sempre aparece. Mostrar as duas era repetir a
           mesma informação. */}
 
-      {/* Mesma formatação da nota "Sempre que trocar o sistema…" do cartão de
-          classificação (.hid-nota-aviso), no pé do cartão. */}
-      <p className="hid-nota-aviso">
-        {jaMapeado
-          ? "Rede mapeada. Mapeie de novo se mudar a tubulação no Revit."
-          : "Passo antes de dimensionar: clique na RTI e na bomba no Revit."}
-      </p>
     </div>
   );
 }

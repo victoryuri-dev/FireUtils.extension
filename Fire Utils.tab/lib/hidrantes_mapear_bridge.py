@@ -67,19 +67,26 @@ from projeto import carregar_dados_projeto, salvar_ponteiro
 from hidrantes.params import create_hydrant_params
 from hidrantes.norm_profiles import get_profile, req, NormProfileError
 from hidrantes.sistema import resolver_dados_sistema_puro
-from hidrantes.calc import extrair_trecho, calc_j_trecho, salvar_cache, combinacoes_pipe_type
+from hidrantes.calc import (
+    extrair_trecho, calc_j_trecho, salvar_cache, carregar_cache, combinacoes_pipe_type,
+)
 from hidrantes.rede import (
     get_id, to_element_id, get_primeiro_tubo, bfs_ate,
     percorre_rotas_hidrantes, get_pontas_abertas, descricao_curta_elemento,
     todas_valvulas_hidrante, get_cota_conector, diagnostico_conectores,
     get_comprimento, get_diametro_no_trecho, get_leq, get_nome,
-    get_pipe_type_no_trecho,
+    get_pipe_type_no_trecho, eh_acessorio_tubulacao, ID_HIDRANTE_PENDENTE,
+    tem_id_hidrante,
 )
 from family_error_utils import texto_erro
 
 P_TRECHO        = u"FireUtils - Trecho"
 P_IDENTIFICADOR = u"FireUtils - Identificador"
 P_ID_HIDRANTE   = u"FireUtils - ID Hidrante"
+
+_CHAVE_FAMILIAS = u"familias_valvula"
+_CHAVE_REFERENCIAS = u"referencias"
+_TIPO_REFERENCIAS = u"HIDRANTES_REFERENCIAS"
 
 _TIPO_PROGRESSO = u"HIDRANTES_MAPEAR_PROGRESSO"
 _TIPO_RESULTADO = u"HIDRANTES_MAPEAR_RESULTADO"
@@ -108,6 +115,15 @@ class _FiltroTubo(ISelectionFilter):
         return False
 
 
+class _FiltroEquipamentoOuTubo(ISelectionFilter):
+    """Primeira seleção da RTI: o reservatório ou o tubo de saída dele."""
+    def AllowElement(self, e):
+        return isinstance(e, (FamilyInstance, Pipe))
+
+    def AllowReference(self, r, p):
+        return False
+
+
 class _FiltroEquipamento(ISelectionFilter):
     def AllowElement(self, e):
         return isinstance(e, FamilyInstance)
@@ -116,17 +132,175 @@ class _FiltroEquipamento(ISelectionFilter):
         return False
 
 
-def _selecionar(uidoc, postar_mensagem, instrucao, prompt, filtro):
+class _FiltroAcessorio(ISelectionFilter):
+    """Só Acessórios de tubulação (categoria onde mora 'ID Hidrante')."""
+    def AllowElement(self, e):
+        return isinstance(e, FamilyInstance) and eh_acessorio_tubulacao(e)
+
+    def AllowReference(self, r, p):
+        return False
+
+
+def _nome_familia(elem):
+    try:
+        return elem.Symbol.Family.Name
+    except Exception:
+        return None
+
+
+def _familias_salvas(projeto_dir):
+    """Nomes das famílias que o usuário já indicou como válvula de hidrante
+    neste projeto (cache firedata.json, chave 'familias_valvula')."""
+    dados, _erro = carregar_cache(projeto_dir, chave=_CHAVE_FAMILIAS)
+    return list((dados or {}).get(u"nomes") or [])
+
+
+def _marcar_instancias_das_familias(doc, nomes):
+    """Grava o ID Hidrante provisório (H-?) em TODAS as instâncias, Acessórios
+    de tubulação, das famílias `nomes` que ainda não têm o parâmetro
+    preenchido — inclusive válvulas inseridas depois da escolha. O parâmetro
+    é de instância (não existe 'gravar na família'), por isso marca-se cada
+    instância. Devolve a lista das que não aceitaram o parâmetro."""
+    nomes = set(nomes)
+    if not nomes:
+        return []
+    alvos = [
+        e for e in FilteredElementCollector(doc).OfClass(FamilyInstance).ToElements()
+        if eh_acessorio_tubulacao(e) and _nome_familia(e) in nomes
+        and not tem_id_hidrante(e)
+    ]
+    if not alvos:
+        return []
+    sem_param = []
+    with Transaction(doc, u"FireUtils - Marcar Válvulas de Hidrante") as t:
+        t.Start()
+        try:
+            for v in alvos:
+                if not _set_param(v, P_ID_HIDRANTE, ID_HIDRANTE_PENDENTE):
+                    sem_param.append(v)
+            t.Commit()
+        except Exception as ex:
+            t.RollBack()
+            raise _Interrompido(
+                u"Erro ao marcar as válvulas: {}".format(texto_erro(ex)), u"servidor")
+    return sem_param
+
+
+def _limpar_ids_hidrante(doc):
+    """Zera 'ID Hidrante' de todos os Acessórios de tubulação (usado ao
+    redefinir as válvulas, para o conjunto novo substituir o antigo)."""
+    alvos = [
+        e for e in FilteredElementCollector(doc).OfClass(FamilyInstance).ToElements()
+        if eh_acessorio_tubulacao(e) and tem_id_hidrante(e)
+    ]
+    if not alvos:
+        return
+    with Transaction(doc, u"FireUtils - Redefinir Válvulas de Hidrante") as t:
+        t.Start()
+        try:
+            for v in alvos:
+                _set_param(v, P_ID_HIDRANTE, u"")
+            t.Commit()
+        except Exception as ex:
+            t.RollBack()
+            raise _Interrompido(
+                u"Erro ao redefinir as válvulas: {}".format(texto_erro(ex)), u"servidor")
+
+
+def _escolher_familias_valvula(uidoc, postar_mensagem, projeto_dir, substituir=False):
+    """O projeto não tem nenhuma válvula identificada: pede para o usuário
+    clicar em UMA válvula de cada família de hidrante presente (normalmente
+    uma só; várias se o projeto tem famílias distintas). A partir das
+    selecionadas, marca todas as instâncias de cada família e guarda os
+    nomes das famílias para os próximos mapeamentos. Esc cancela."""
+    doc = uidoc.Document
+    _progresso(
+        postar_mensagem,
+        u"Clique em uma válvula de cada família e depois em Concluir.",
+        u"Selecione as válvulas de hidrante", u"selecao")
+    global _selecionando
+    _selecionando = True
+    try:
+        refs = uidoc.Selection.PickObjects(
+            ObjectType.Element, _FiltroAcessorio(),
+            u"Selecione uma válvula de cada família de hidrante e clique em Concluir")
+    except OperationCanceledException:
+        raise _Interrompido(u"Mapeamento cancelado.", u"cancelado")
+    finally:
+        _selecionando = False
+
+    _progresso(postar_mensagem, u"Válvulas selecionadas. Marcando as famílias no projeto…",
+               u"Identificando as válvulas", u"processando")
+    nomes = sorted(set(
+        n for n in (_nome_familia(doc.GetElement(r.ElementId)) for r in refs) if n))
+    if not nomes:
+        raise _Interrompido(u"Nenhuma válvula foi selecionada.")
+
+    if substituir:
+        # Só depois da seleção: cancelar antes não apaga nada.
+        _limpar_ids_hidrante(doc)
+    sem_param = _marcar_instancias_das_familias(doc, nomes)
+    salvas = [] if substituir else _familias_salvas(projeto_dir)
+    salvar_cache({u"nomes": sorted(set(salvas) | set(nomes))},
+                 projeto_dir, chave=_CHAVE_FAMILIAS)
+    if sem_param:
+        raise _Interrompido(
+            u"Não foi possível gravar '{}' em {} válvula(s) (ex.: ID {}). "
+            u"Verifique se o parâmetro está vinculado a Acessórios de tubulação "
+            u"e não é somente leitura.".format(
+                P_ID_HIDRANTE, len(sem_param), sem_param[0].Id))
+
+
+def _progresso(postar_mensagem, instrucao, titulo=None, acao=u"processando", dica=None):
+    """Passo do mapeamento para o popup da dockpane. `acao`: "clique" (o
+    usuário deve clicar UM elemento no Revit), "selecao" (vários elementos,
+    depois Concluir) ou "processando" (o plugin está trabalhando)."""
+    postar_mensagem(_TIPO_PROGRESSO, {
+        u"instrucao": instrucao, u"titulo": titulo or u"", u"acao": acao,
+        u"dica": dica or u""})
+
+
+# True enquanto o Revit espera um clique/seleção do usuário (PickObject[s]).
+_selecionando = False
+
+
+def cancelar_selecao_revit():
+    """Botão fechar do popup da dockpane: equivale ao Esc no Revit. Só age
+    enquanto há uma seleção em andamento. Roda direto na thread da
+    mensagem (a fila de ações está bloqueada dentro do PickObject), enviando
+    um Esc à janela principal do Revit. Devolve True se enviou."""
+    if not _selecionando:
+        return False
+    try:
+        import ctypes
+        from System.Diagnostics import Process
+        hwnd = int(Process.GetCurrentProcess().MainWindowHandle.ToInt64())
+        user32 = ctypes.windll.user32
+        VK_ESCAPE, WM_KEYDOWN, WM_KEYUP = 0x1B, 0x0100, 0x0101
+        user32.PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0x00000001)
+        user32.PostMessageW(hwnd, WM_KEYUP, VK_ESCAPE, 0xC0000001)
+        return True
+    except Exception:
+        return False
+
+
+def _selecionar(uidoc, postar_mensagem, instrucao, prompt, filtro, titulo=None, dica=None):
     """
     Pede um elemento no modelo. A instrução vai para a dockpane (o usuário
     está olhando para ela) e o prompt para a barra de status do Revit. Esc
     cancela o mapeamento inteiro.
     """
-    postar_mensagem(_TIPO_PROGRESSO, {u"instrucao": instrucao})
+    global _selecionando
+    _progresso(postar_mensagem, instrucao, titulo, u"clique", dica)
+    _selecionando = True
     try:
         ref = uidoc.Selection.PickObject(ObjectType.Element, filtro, prompt)
     except OperationCanceledException:
         raise _Interrompido(u"Mapeamento cancelado.", u"cancelado")
+    finally:
+        _selecionando = False
+    # Fecha o popup da dockpane até o próximo passo chegar.
+    _progresso(postar_mensagem, u"Elemento selecionado. Continuando…", titulo, u"processando")
     return uidoc.Document.GetElement(ref.ElementId)
 
 
@@ -155,6 +329,255 @@ def _set_param(elem, nome, valor):
     except Exception:
         pass
     return False
+
+
+# ---------------------------------------------------------------------------
+# Referências salvas (RTI e bomba)
+# ---------------------------------------------------------------------------
+
+def _ler_referencias(projeto_dir):
+    dados, _erro = carregar_cache(projeto_dir, chave=_CHAVE_REFERENCIAS)
+    return dict(dados or {})
+
+
+def _gravar_referencias(projeto_dir, refs):
+    payload = dict((k, v) for k, v in refs.items()
+                   if k in (u"rti", u"bomba") and v)
+    salvar_cache(payload, projeto_dir, chave=_CHAVE_REFERENCIAS)
+
+
+def _elem(doc, eid):
+    if eid is None:
+        return None
+    try:
+        return doc.GetElement(to_element_id(eid))
+    except Exception:
+        return None
+
+
+def _montar_rti(uidoc, postar_mensagem, ref):
+    """RTI e tubo de saída. `ref` é a referência salva (ou None para pedir
+    ao usuário). A primeira seleção aceita o reservatório OU o tubo dele;
+    se o reservatório não estiver conectado a nenhum tubo, pede o tubo.
+    Devolve (rti, tubo_rti, intermediarios, rti_auto, ref_para_salvar);
+    quando o usuário clica direto no tubo, `rti` é o próprio tubo."""
+    doc = uidoc.Document
+    ref = ref or {}
+    rti = _elem(doc, ref.get(u"eid"))
+    if rti is None:
+        if ref:
+            _progresso(postar_mensagem,
+                       u"A RTI salva não existe mais no modelo.", u"Selecione a RTI")
+        ref = {}
+        rti = _selecionar(
+            uidoc, postar_mensagem,
+            u"Clique no reservatório ou no tubo de saída dele.",
+            u"Selecione a RTI ou o tubo de saída da RTI", _FiltroEquipamentoOuTubo(),
+            u"Selecione a RTI")
+
+    if isinstance(rti, Pipe):
+        return rti, rti, [], False, {
+            u"eid": get_id(rti), u"eid_tubo": None,
+            u"descricao": descricao_curta_elemento(rti)}
+
+    tubo, interm = get_primeiro_tubo(rti, (FlowDirectionType.Out,))
+    rti_auto = tubo is not None
+    eid_tubo = None
+    if tubo is None:
+        interm = []
+        tubo = _elem(doc, ref.get(u"eid_tubo"))
+        if not isinstance(tubo, Pipe):
+            tubo = _selecionar(
+                uidoc, postar_mensagem,
+                u"A RTI não está conectada. Clique no tubo de saída dela.",
+                u"Tubo de saída da RTI", _FiltroTubo(),
+                u"Selecione o tubo da RTI")
+        eid_tubo = get_id(tubo)
+    return rti, tubo, interm, rti_auto, {
+        u"eid": get_id(rti), u"eid_tubo": eid_tubo,
+        u"descricao": descricao_curta_elemento(rti)}
+
+
+def _montar_bomba(uidoc, postar_mensagem, ref):
+    """Bomba e tubos de sucção/recalque. Mesma ideia de _montar_rti: usa a
+    referência salva, ou pede ao usuário. Devolve (bomba, tubo_succao,
+    interm_succao, tubo_recalque, interm_recalque, ref_para_salvar)."""
+    doc = uidoc.Document
+    ref = ref or {}
+    bomba = _elem(doc, ref.get(u"eid"))
+    if bomba is None:
+        if ref:
+            _progresso(postar_mensagem,
+                       u"A bomba salva não existe mais no modelo.", u"Selecione a bomba")
+        ref = {}
+        bomba = _selecionar(
+            uidoc, postar_mensagem,
+            u"Clique na bomba de incêndio.",
+            u"Selecione a bomba de incêndio", _FiltroEquipamento(),
+            u"Selecione a bomba")
+
+    tubo_s, interm_s = get_primeiro_tubo(bomba, (FlowDirectionType.In,))
+    eid_s = None
+    if tubo_s is None:
+        interm_s = []
+        tubo_s = _elem(doc, ref.get(u"eid_tubo_succao"))
+        if not isinstance(tubo_s, Pipe):
+            tubo_s = _selecionar(
+                uidoc, postar_mensagem,
+                u"Clique no tubo ligado à entrada da bomba.",
+                u"Tubo de sucção da bomba", _FiltroTubo(),
+                u"Selecione o tubo de sucção")
+        eid_s = get_id(tubo_s)
+
+    tubo_r, interm_r = get_primeiro_tubo(bomba, (FlowDirectionType.Out,))
+    eid_r = None
+    if tubo_r is None:
+        interm_r = []
+        tubo_r = _elem(doc, ref.get(u"eid_tubo_recalque"))
+        if not isinstance(tubo_r, Pipe):
+            tubo_r = _selecionar(
+                uidoc, postar_mensagem,
+                u"Clique no tubo ligado à saída da bomba.",
+                u"Tubo de recalque da bomba", _FiltroTubo(),
+                u"Selecione o tubo de recalque")
+        eid_r = get_id(tubo_r)
+
+    return bomba, tubo_s, interm_s, tubo_r, interm_r, {
+        u"eid": get_id(bomba), u"eid_tubo_succao": eid_s,
+        u"eid_tubo_recalque": eid_r,
+        u"descricao": descricao_curta_elemento(bomba)}
+
+
+def _garantir_valvulas(uidoc, postar_mensagem, projeto_dir):
+    """Verifica se o projeto tem válvulas de hidrante identificadas (Acessório
+    de tubulação com 'ID Hidrante' preenchido, ou família já escolhida) e, se
+    não tiver nenhuma, pede para o usuário selecionar. Primeiro marca as
+    instâncias novas das famílias já salvas (inseridas depois)."""
+    doc = uidoc.Document
+    sem_param = _marcar_instancias_das_familias(doc, _familias_salvas(projeto_dir))
+    if sem_param:
+        raise _Interrompido(
+            u"Não foi possível gravar '{}' em {} válvula(s) (ex.: ID {}).".format(
+                P_ID_HIDRANTE, len(sem_param), sem_param[0].Id))
+    if not todas_valvulas_hidrante(doc):
+        _escolher_familias_valvula(uidoc, postar_mensagem, projeto_dir)
+
+
+def _payload_referencias(doc, projeto_dir):
+    """O que a dockpane mostra: RTI, bomba e válvulas de hidrante."""
+    refs = _ler_referencias(projeto_dir)
+    valvulas = todas_valvulas_hidrante(doc)
+
+    def item(ref):
+        if not ref:
+            return None
+        elem = _elem(doc, ref.get(u"eid"))
+        ids = [ref.get(u"eid")] + [
+            ref.get(k) for k in (u"eid_tubo", u"eid_tubo_succao", u"eid_tubo_recalque")]
+        return {
+            u"existe": elem is not None,
+            u"descricao": (descricao_curta_elemento(elem) if elem is not None
+                           else ref.get(u"descricao") or u""),
+            u"eids": [i for i in ids if i is not None and _elem(doc, i) is not None],
+        }
+
+    return {
+        u"ok": True,
+        u"rti": item(refs.get(u"rti")),
+        u"bomba": item(refs.get(u"bomba")),
+        u"familiasValvula": _familias_salvas(projeto_dir),
+        # Válvulas identificadas no projeto (por parâmetro ou família salva).
+        u"qtdValvulas": len(valvulas),
+        u"eidsValvulas": [get_id(v) for v in valvulas],
+    }
+
+
+def _doc_e_pasta(uiapp):
+    uidoc = uiapp.ActiveUIDocument
+    if uidoc is None or not uidoc.Document.PathName:
+        raise _Interrompido(u"Salve o projeto Revit (.rvt) antes de mapear os trechos.")
+    return uidoc, os.path.dirname(uidoc.Document.PathName)
+
+
+def tratar_get_referencias(uiapp, payload, fila_acoes, postar_mensagem):
+    try:
+        uidoc, projeto_dir = _doc_e_pasta(uiapp)
+        postar_mensagem(_TIPO_REFERENCIAS, _payload_referencias(uidoc.Document, projeto_dir))
+    except _Interrompido:
+        # Projeto ainda não salvo: nada salvo para mostrar.
+        postar_mensagem(_TIPO_REFERENCIAS, {
+            u"ok": True, u"rti": None, u"bomba": None, u"familiasValvula": []})
+    except Exception as ex:
+        postar_mensagem(_TIPO_REFERENCIAS, {
+            u"ok": False, u"categoria": u"servidor",
+            u"erro": u"Não foi possível ler as referências: {}".format(texto_erro(ex))})
+
+
+def tratar_identificar_referencias(uiapp, payload, fila_acoes, postar_mensagem):
+    """Botão "Identificar referências": RTI, bomba e válvulas de hidrante de
+    uma vez, na ordem. O que já está salvo/identificado é reaproveitado."""
+    try:
+        if not licenca.tem_acesso(u"hidrantes"):
+            raise _Interrompido(
+                u"Esta conta não tem o módulo Hidrantes liberado neste computador.", u"licenca")
+        uidoc, projeto_dir = _doc_e_pasta(uiapp)
+        doc = uidoc.Document
+        try:
+            create_hydrant_params(doc)
+        except Exception as ex:
+            raise _Interrompido(
+                u"Erro ao criar parâmetros: {}".format(texto_erro(ex)), u"servidor")
+        refs = _ler_referencias(projeto_dir)
+        refs[u"rti"] = _montar_rti(uidoc, postar_mensagem, refs.get(u"rti"))[4]
+        refs[u"bomba"] = _montar_bomba(uidoc, postar_mensagem, refs.get(u"bomba"))[5]
+        _gravar_referencias(projeto_dir, refs)
+        _garantir_valvulas(uidoc, postar_mensagem, projeto_dir)
+        postar_mensagem(_TIPO_REFERENCIAS, _payload_referencias(doc, projeto_dir))
+    except _Interrompido as ex:
+        # Mesmo cancelado no meio, o que já foi identificado fica salvo e
+        # a dockpane precisa reler o estado.
+        postar_mensagem(_TIPO_REFERENCIAS, ex.resposta)
+    except Exception as ex:
+        postar_mensagem(_TIPO_REFERENCIAS, {
+            u"ok": False, u"categoria": u"servidor",
+            u"erro": u"Falha ao identificar as referências: {}".format(texto_erro(ex))})
+
+
+def tratar_atualizar_referencia(uiapp, payload, fila_acoes, postar_mensagem):
+    """Troca só a RTI, só a bomba ou só as válvulas (payload {qual: 'rti' |
+    'bomba' | 'valvula'}) pedindo a nova seleção no Revit; as outras
+    referências são mantidas."""
+    try:
+        if not licenca.tem_acesso(u"hidrantes"):
+            raise _Interrompido(
+                u"Esta conta não tem o módulo Hidrantes liberado neste computador.", u"licenca")
+        qual = (payload or {}).get(u"qual")
+        if qual not in (u"rti", u"bomba", u"valvula"):
+            raise _Interrompido(u"Referência desconhecida: {}".format(qual))
+        uidoc, projeto_dir = _doc_e_pasta(uiapp)
+        refs = _ler_referencias(projeto_dir)
+        if qual == u"valvula":
+            try:
+                create_hydrant_params(uidoc.Document)
+            except Exception as ex:
+                raise _Interrompido(
+                    u"Erro ao criar parâmetros: {}".format(texto_erro(ex)), u"servidor")
+            _escolher_familias_valvula(uidoc, postar_mensagem, projeto_dir, substituir=True)
+        elif qual == u"rti":
+            refs[u"rti"] = _montar_rti(uidoc, postar_mensagem, None)[4]
+            _gravar_referencias(projeto_dir, refs)
+        else:
+            refs[u"bomba"] = _montar_bomba(uidoc, postar_mensagem, None)[5]
+            _gravar_referencias(projeto_dir, refs)
+        resposta = _payload_referencias(uidoc.Document, projeto_dir)
+        resposta[u"atualizado"] = qual
+        postar_mensagem(_TIPO_REFERENCIAS, resposta)
+    except _Interrompido as ex:
+        postar_mensagem(_TIPO_REFERENCIAS, ex.resposta)
+    except Exception as ex:
+        postar_mensagem(_TIPO_REFERENCIAS, {
+            u"ok": False, u"categoria": u"servidor",
+            u"erro": u"Falha ao atualizar a referência: {}".format(texto_erro(ex))})
 
 
 # ---------------------------------------------------------------------------
@@ -238,44 +661,29 @@ def _mapear(uiapp, postar_mensagem):
         raise _Interrompido(u"Erro ao criar parâmetros: {}".format(texto_erro(ex)), u"servidor")
 
     # --- RTI e Bomba (conexões nativas de entrada/saída) -------------------
-    rti = _selecionar(
-        uidoc, postar_mensagem,
-        u"Clique no reservatório (RTI) no Revit.",
-        u"Selecione o reservatório (RTI)", _FiltroEquipamento())
+    # Pontos de referência que quase nunca mudam entre um mapeamento e outro
+    # (o que muda é a quantidade de hidrantes): ficam salvos no projeto e são
+    # reaproveitados. A dockpane mostra o que está salvo e permite trocar só
+    # a RTI ou só a bomba (ATUALIZAR_REFERENCIA_HIDRANTE).
+    refs = _ler_referencias(projeto_dir)
+    if refs.get(u"rti") and refs.get(u"bomba"):
+        _progresso(postar_mensagem, u"Usando a RTI e a bomba salvas no projeto.",
+                   u"Preparando o mapeamento")
 
-    tubo_rti, interm_rti = get_primeiro_tubo(rti, (FlowDirectionType.Out,))
-    rti_auto = tubo_rti is not None
-    if tubo_rti is None:
-        tubo_rti = _selecionar(
-            uidoc, postar_mensagem,
-            u"Não deu para identificar o tubo de saída da RTI. Clique nesse tubo no Revit.",
-            u"Tubo de saída da RTI", _FiltroTubo())
-        interm_rti = []
+    rti, tubo_rti, interm_rti, rti_auto, ref_rti = _montar_rti(
+        uidoc, postar_mensagem, refs.get(u"rti"))
+    bomba, tubo_bomba, interm_succao_bomba, tubo_rec, interm_recalque_bomba, ref_bomba = \
+        _montar_bomba(uidoc, postar_mensagem, refs.get(u"bomba"))
+    _gravar_referencias(projeto_dir, {u"rti": ref_rti, u"bomba": ref_bomba})
 
-    bomba = _selecionar(
-        uidoc, postar_mensagem,
-        u"Clique na bomba de incêndio no Revit.",
-        u"Selecione a bomba de incêndio", _FiltroEquipamento())
+    # Válvulas de hidrante: mesma verificação do processo "Identificar
+    # referências" (nada a fazer se já estão identificadas).
+    _garantir_valvulas(uidoc, postar_mensagem, projeto_dir)
 
-    tubo_bomba, interm_succao_bomba = get_primeiro_tubo(bomba, (FlowDirectionType.In,))
-    if tubo_bomba is None:
-        tubo_bomba = _selecionar(
-            uidoc, postar_mensagem,
-            u"Não deu para identificar o tubo de entrada (sucção) da bomba. "
-            u"Clique no tubo que conecta na entrada da bomba.",
-            u"Tubo de sucção da bomba", _FiltroTubo())
-        interm_succao_bomba = []
-
-    tubo_rec, interm_recalque_bomba = get_primeiro_tubo(bomba, (FlowDirectionType.Out,))
-    if tubo_rec is None:
-        tubo_rec = _selecionar(
-            uidoc, postar_mensagem,
-            u"Não deu para identificar o tubo de saída (recalque) da bomba. "
-            u"Clique no tubo que conecta na saída da bomba.",
-            u"Tubo de recalque da bomba", _FiltroTubo())
-        interm_recalque_bomba = []
-
-    postar_mensagem(_TIPO_PROGRESSO, {u"instrucao": u"Percorrendo a rede…"})
+    _progresso(postar_mensagem,
+               u"Percorrendo a tubulação da bomba até cada válvula de hidrante, "
+               u"calculando as perdas de carga e numerando os hidrantes. Aguarde.",
+               u"Mapeando a rede")
 
     eid_rti = get_id(tubo_rti)
     eid_bomba = get_id(tubo_bomba)
@@ -362,7 +770,7 @@ def _mapear(uiapp, postar_mensagem):
                 u"Corrija a tubulação nos pontos abaixo.",
                 u"inconsistencia", itens_recalque)
         raise _Interrompido(
-            u"Nenhuma válvula de hidrante ('Valvula para Hidrante') foi encontrada "
+            u"Nenhuma válvula de hidrante (Acessório com 'FireUtils - ID Hidrante') foi encontrada "
             u"percorrendo a rede a partir da saída da bomba. Verifique se a tubulação "
             u"de recalque está conectada até as válvulas.")
 
@@ -490,7 +898,13 @@ def _gravar(doc, ctx):
                 for nome_p in (P_TRECHO, P_IDENTIFICADOR, P_ID_HIDRANTE):
                     p = elem.LookupParameter(nome_p)
                     if p and not p.IsReadOnly and p.AsString():
-                        p.Set(u"")
+                        # 'ID Hidrante' de um Acessório é o que o identifica
+                        # como válvula: nunca zera, só volta a "pendente"
+                        # (o ranking abaixo renumera as alcançadas).
+                        if nome_p == P_ID_HIDRANTE and eh_acessorio_tubulacao(elem):
+                            p.Set(ID_HIDRANTE_PENDENTE)
+                        else:
+                            p.Set(u"")
 
             # RTI e bomba marcados na própria família, para o dimensionamento
             # achar o elemento sem percorrer a rede. Se a RTI não foi achada
@@ -547,7 +961,7 @@ def _gravar(doc, ctx):
         trechos.append({u"nome": nome, u"eids": list(c[u"rota"]), u"perda": c[u"J"]})
 
     # Combinações (tipo de tubo, diâmetros) por etapa — pra dockpane desenhar
-    # o seletor de material/sistema de conexão (ver material_conexao.py).
+    # o seletor de material (ver material_conexao.py).
     # Mesmos 4 conjuntos de elementos que "Dimensionar" vai usar depois
     # (payload_rotas.t1-t4 na próxima chamada são exatamente estes ids).
     def _combinacoes(ids):

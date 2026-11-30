@@ -1596,17 +1596,18 @@
 }
 
 /* "Atribuir seleção à estrutura" (DashboardEstrutura.jsx) — precisa de um
-   valor escolhido antes de agir, então ganha um <select> + botão em vez do
-   clique único dos outros cartões da grade. */
+   valor escolhido antes de agir, então ganha um <select> + botões (Atribuir e
+   Gravar) em vez do clique único dos outros cartões da grade. */
 .cartao-atribuir-estrutura {
   flex-wrap: wrap;
 }
 
 .cartao-atribuir-estrutura-controles {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  flex: 1 1 100%;
 }
 
 .cartao-atribuir-estrutura-controles select {
@@ -1618,10 +1619,12 @@
   color: var(--text);
   font-size: 11px;
   font-family: inherit;
-  max-width: 140px;
+  flex: 1 1 100%;
+  min-width: 0;
 }
 
 .cartao-atribuir-estrutura-controles .botao {
+  flex: 1 1 0;
   height: 28px;
   padding: 0 12px;
   font-size: 11px;
@@ -2738,6 +2741,13 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   margin-bottom: 4px;
+  /* Responde à largura da própria tabela (e não da janela): dentro de cartões
+     aninhados numa dockpane estreita sobra pouco espaço. */
+  container-type: inline-size;
+}
+
+.hiddim-situacao-curto {
+  display: none;
 }
 
 .hiddim-tabela {
@@ -4414,4 +4424,774 @@ h1, h2, h3, h4, h5, h6,
 .filtro-ordem button.ativo {
   background: var(--accent);
   color: #fff;
+}
+
+/* Popup de identificação das referências (RTI, bomba, válvulas) ------------ */
+.hid-instrucao {
+  position: relative;
+  width: min(440px, 100%);
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-top: 2px solid var(--accent);
+  border-radius: 2px;
+  padding: 26px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hid-instrucao-etiqueta {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.hid-instrucao-titulo {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.hid-instrucao-texto {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.hid-instrucao-fechar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.hid-instrucao-fechar:hover,
+.hid-instrucao-fechar:focus-visible {
+  background: none;
+  color: #fff;
+  outline: none;
+}
+
+/* Referências (RTI, bomba, família da válvula): linhas empilhadas ------------ */
+.hid-ref-grade {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.hid-ref-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.hid-ref-box:hover:not(.hid-ref-box-desabilitado):not(.hid-ref-box-fixa),
+.hid-ref-box:focus-visible,
+.hid-ref-box-ativa {
+  border-color: var(--accent);
+}
+
+.hid-ref-box-desabilitado {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.hid-ref-box-fixa {
+  cursor: default;
+}
+
+.hid-ref-esq {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Reserva o espaço da lupa mesmo sem ela, pra alinhar os rótulos. */
+.hid-ref-lupa {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.hid-ref-rotulo {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.hid-ref-estado {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hid-ref-estado-ok { color: var(--green); }
+.hid-ref-estado-alerta { color: var(--amber); }
+.hid-ref-estado-ativa { color: var(--accent); }
+
+/* No hover, o estado dá lugar à ação. */
+.hid-ref-estado-acao { display: none; }
+
+.hid-ref-box:hover:not(.hid-ref-box-desabilitado) .hid-ref-estado:not(.hid-ref-estado-ativa) .hid-ref-estado-texto,
+.hid-ref-box:focus-visible .hid-ref-estado:not(.hid-ref-estado-ativa) .hid-ref-estado-texto {
+  display: none;
+}
+
+.hid-ref-box:hover:not(.hid-ref-box-desabilitado) .hid-ref-estado-acao,
+.hid-ref-box:focus-visible .hid-ref-estado-acao {
+  display: inline;
+  color: var(--accent);
+}
+
+.hid-ref-familia {
+  font-size: 12px;
+  color: var(--text-2);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.hiddim-localizar-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.hiddim-localizar-btn:disabled:hover {
+  border-color: var(--border-2);
+  color: var(--text-3);
+}
+
+/* Botões de escolha (tipo/variante) ocupando toda a largura da linha. */
+.hid-pills-linha-cheia .hid-pill {
+  flex: 1 1 auto;
+  text-align: center;
+}
+
+/* Dentro do box de resultados: sem margem sobrando no fim e menos espaço entre as duas fileiras. */
+.cartao-info > .hiddim-resultado-grid:last-child {
+  margin-bottom: 0;
+}
+
+.cartao-info > .hiddim-resumo-wrap > .hiddim-resumo-grid {
+  margin-bottom: 18px;
+}
+
+/* Containers dos cards/cabeçalhos que também encurtam em tela estreita. */
+.hiddim-resumo-wrap,
+.hiddim-trecho-cartao {
+  container-type: inline-size;
+}
+
+/* Tabela estreita: some o que é secundário (ex.: Leq unitário) e o essencial
+   continua visível; o texto da situação do hidrante encurta. */
+@container (max-width: 500px) {
+  .hiddim-col-sec {
+    display: none;
+  }
+
+  .hiddim-th,
+  .hiddim-td {
+    padding: 8px 6px;
+  }
+
+  .hiddim-th {
+    white-space: normal;
+  }
+
+  .hiddim-situacao-longo {
+    display: none;
+  }
+
+  .hiddim-situacao-curto {
+    display: inline;
+  }
+
+  .hiddim-situacao {
+    padding: 3px 6px;
+  }
+
+  /* Resumo Q/J do cabeçalho do trecho. */
+  .hiddim-trecho-info {
+    display: none;
+  }
+
+  /* Cards dos dois hidrantes: um abaixo do outro, sem esconder nada. */
+  .hiddim-resumo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* =============================================================================
+   Sistema de Hidrantes — camada de design (espaçamento e hierarquia)
+   Só estilo: nenhum dado ou estrutura muda. Escopada em .hid-pagina e colocada
+   no fim do arquivo para prevalecer sobre as regras base. Ideia geral:
+   - menos caixas dentro de caixas (as tabelas e os trechos perdem borda/fundo
+     próprios e se apoiam só em linhas finas);
+   - um ritmo de espaçamento (8 / 16 / 24 / 32) e três níveis de título;
+   - rótulos pequenos em cinza, valores em branco, e só o resultado em vermelho.
+   ============================================================================= */
+
+.hid-pagina .hid-etapas {
+  margin-bottom: 24px;
+}
+
+/* Cartões: respiro uniforme e separação entre blocos. */
+.hid-pagina .cartao-info,
+.hid-pagina .hiddim-secao {
+  padding: 20px 18px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+/* A configuração (classificação, referências, material) e os resultados são
+   dois grupos: mais distância entre eles do que dentro de cada um. */
+
+
+/* Nível 1 — título do cartão. */
+.hid-pagina .cartao-info > h3,
+.hid-pagina .cartao-info > .se-pagina-header > h3,
+.hid-pagina .hiddim-secao > .hiddim-secao-titulo {
+  font-family: var(--font-titulo);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.hid-pagina .cartao-info > h3,
+.hid-pagina .hiddim-secao > .hiddim-secao-titulo {
+  margin: 0 0 16px;
+}
+
+/* Nível 2 — subtítulo dentro de um cartão (ex.: Ponto de operação). */
+.hid-pagina .cartao-info > .hiddim-secao-titulo {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text-3);
+  margin: 28px 0 12px;
+}
+
+/* ── Classificação do sistema ───────────────────────────────────────────── */
+.hid-pagina .hiddim-stat-grid {
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.hid-pagina .hiddim-stat-grid:last-child {
+  margin-bottom: 0;
+}
+
+.hid-pagina .hiddim-stat-grid-3 {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+
+.hid-pagina .hiddim-stat-box {
+  background: var(--bg-3);
+  border-color: transparent;
+  border-radius: 6px;
+  padding: 12px;
+  text-align: left;
+  min-width: 0;
+}
+
+.hid-pagina .hiddim-stat-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.hid-pagina .hiddim-stat-val {
+  font-size: 13px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.hid-pagina .hiddim-stat-val-grande {
+  font-size: 18px;
+  white-space: normal;
+  font-family: var(--font-titulo);
+  font-weight: 600;
+}
+
+.hid-pagina .hiddim-campo-label {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hid-pagina .hid-pill {
+  padding: 11px 14px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+/* ── Referências ────────────────────────────────────────────────────────── */
+.hid-pagina .hid-ref-grade {
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.hid-pagina .hid-ref-box {
+  padding: 12px 14px;
+  background: var(--bg-3);
+  border-color: transparent;
+  border-radius: 6px;
+}
+
+/* ── Material da tubulação: sem caixa dentro de caixa ───────────────────── */
+.hid-pagina .hiddim-segmento {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.hid-pagina .hiddim-segmento + .hiddim-segmento {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+/* ── Resultados: hidrantes mais desfavoráveis e ponto de operação ───────── */
+.hid-pagina .hiddim-cartao {
+  background: var(--bg-3);
+  border-color: transparent;
+  border-radius: 8px;
+}
+
+.hid-pagina .hiddim-cartao-header {
+  background: transparent;
+  border-bottom: 0;
+  padding: 14px 16px 0;
+}
+
+.hid-pagina .hiddim-resumo-corpo {
+  padding: 14px 16px 16px;
+  gap: 10px;
+}
+
+.hid-pagina .hiddim-resumo-grid {
+  gap: 12px;
+  margin-bottom: 0;
+}
+
+.hid-pagina .cartao-info > .hiddim-resumo-wrap > .hiddim-resumo-grid {
+  margin-bottom: 0;
+}
+
+.hid-pagina .hiddim-resumo-linha-label {
+  font-size: 12px;
+}
+
+.hid-pagina .hiddim-resumo-linha-val {
+  font-size: 15px;
+}
+
+.hid-pagina .hiddim-resumo-chip {
+  margin-top: 4px;
+}
+
+.hid-pagina .hiddim-resultado-grid {
+  /* Duas colunas quando cabem; em tela estreita, uma abaixo da outra. */
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 0;
+}
+
+.hid-pagina .hiddim-resultado-box {
+  min-width: 0;
+}
+
+.hid-pagina .hiddim-resultado-box {
+  background: var(--bg-3);
+  border-color: transparent;
+  border-radius: 8px;
+  padding: 16px 18px;
+}
+
+.hid-pagina .hiddim-resultado-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+
+.hid-pagina .hiddim-resultado-val {
+  font-family: var(--font-titulo);
+  font-size: 20px;
+  white-space: nowrap;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+/* ── Tabelas: só linhas finas, sem moldura nem faixa de cabeçalho ────────── */
+.hid-pagina .hiddim-tabela-wrap {
+  border: 0;
+  border-radius: 0;
+  margin-bottom: 0;
+}
+
+.hid-pagina .hiddim-th {
+  background: transparent;
+  border-radius: 0;
+  padding: 0 8px 10px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  border-bottom: 1px solid var(--border);
+}
+
+.hid-pagina .hiddim-td {
+  padding: 12px 8px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.hid-pagina .hiddim-tabela tbody tr:last-child .hiddim-td {
+  border-bottom: 0;
+}
+
+/* Colunas numéricas: o cabeçalho não quebra ("LEQ TOTAL" em duas linhas). */
+.hid-pagina .hiddim-th.hiddim-align-right {
+  white-space: nowrap;
+}
+
+.hid-pagina .hiddim-th:first-child,
+.hid-pagina .hiddim-td:first-child {
+  padding-left: 0;
+}
+
+.hid-pagina .hiddim-th:last-child,
+.hid-pagina .hiddim-td:last-child {
+  padding-right: 0;
+}
+
+.hid-pagina .hiddim-expand-btn {
+  margin-top: 12px;
+  margin-bottom: 0;
+  border-color: transparent;
+  background: var(--bg-3);
+  border-radius: 6px;
+  padding: 10px;
+}
+
+/* ── Perdas de carga por trecho: de cinco níveis de caixa para um ───────── */
+.hid-pagina .hiddim-trecho-cartao {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  margin: 0;
+  padding: 24px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.hid-pagina .hiddim-trecho-cartao + .hiddim-trecho-cartao {
+  margin-top: 24px;
+}
+
+.hid-pagina .hiddim-secao-titulo + .hiddim-trecho-cartao {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.hid-pagina .hiddim-trecho-cartao .hiddim-cartao-header {
+  padding: 0 0 16px;
+  gap: 10px;
+}
+
+.hid-pagina .hiddim-trecho-label {
+  font-family: var(--font-titulo);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hid-pagina .hiddim-trecho-corpo {
+  padding: 0;
+  gap: 24px;
+}
+
+.hid-pagina .hiddim-segmento-topo {
+  margin-bottom: 16px;
+}
+
+.hid-pagina .hiddim-segmento-tubo {
+  font-size: 12px;
+}
+
+.hid-pagina .hiddim-segmento-acessorios {
+  margin-bottom: 16px;
+}
+
+.hid-pagina .hiddim-segmento-acessorios-titulo {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  margin-bottom: 10px;
+}
+
+.hid-pagina .hiddim-ministat-grid {
+  gap: 8px;
+}
+
+.hid-pagina .hiddim-ministat {
+  background: var(--bg-3);
+  border-color: transparent;
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+
+.hid-pagina .hiddim-ministat-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.hid-pagina .hiddim-ministat-val {
+  font-size: 15px;
+}
+
+/* A perda de carga do trecho (J) é o resultado: ocupa a linha toda e se destaca. */
+.hid-pagina .hiddim-ministat-grid .hiddim-ministat:last-child {
+  grid-column: 1 / -1;
+}
+
+.hid-pagina .hiddim-ministat-destaque {
+  font-family: var(--font-titulo);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* O wrapper da Classificação não soma margem própria: o espaço entre cartões é o do cartão. */
+.hid-pagina .hid-secao {
+  margin-bottom: 0;
+}
+
+/* Cabeçalho do cartão (título + botão): o título quebra de linha e o botão
+   permanece ao lado, em vez de o botão descer para outra linha. */
+.hid-pagina .cartao-info > .se-pagina-header {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.hid-pagina .cartao-info > .se-pagina-header > h3 {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hid-pagina .cartao-info > .se-pagina-header > .se-pagina-header-botao {
+  flex-shrink: 0;
+}
+
+/* Grupos de informação: os cartões de um mesmo grupo ficam próximos entre si
+   (12 px) e os grupos ficam bem separados uns dos outros (32 px). Grupos:
+   Referências | Classificação + Material | Dimensionamento |
+   Verificação do hidrante + Velocidade | Perdas de carga. */
+.hid-pagina .hid-grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 32px;
+}
+
+.hid-pagina .hid-grupo > * {
+  margin: 0;
+}
+
+.hid-pagina .hid-grupo:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Perdas de carga por trecho: composição do comprimento ───────────────────
+   tubo reto + conexões e acessórios = comprimento total → perda de carga.
+   Linhas de rótulo e valor (no lugar da tabela e das três caixas); os itens das
+   conexões abrem sob demanda; a perda de carga é o destaque do bloco. */
+.hid-pagina .hiddim-segmento {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.hid-pagina .hiddim-segmento > .hiddim-dn-badge {
+  align-self: flex-start;
+}
+
+.hiddim-comp {
+  display: flex;
+  flex-direction: column;
+}
+
+.hiddim-comp-linha {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.hiddim-comp-rotulo {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.hiddim-comp-sigla {
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.hiddim-comp-valor {
+  font-family: var(--font-corpo);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.hiddim-comp-total {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.hiddim-comp-total .hiddim-comp-rotulo {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.hiddim-comp-total .hiddim-comp-valor {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.hiddim-comp-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.hiddim-comp-toggle:hover,
+.hiddim-comp-toggle:focus-visible {
+  color: var(--text);
+  outline: none;
+}
+
+.hiddim-comp-itens {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--border);
+}
+
+.hiddim-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-2);
+}
+
+.hiddim-item:last-child {
+  border-bottom: 0;
+}
+
+.hiddim-item-nome {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.hiddim-item-sub {
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.hiddim-item-val {
+  font-family: var(--font-corpo);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A perda de carga é o resultado do bloco: faixa tingida com barra à esquerda.
+   O valor fica em branco (o vermelho puro tem pouco contraste sobre o fundo). */
+.hiddim-perda {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--red-dim);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+}
+
+.hiddim-perda-rotulo {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.hiddim-perda-valor {
+  font-family: var(--font-titulo);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
 }

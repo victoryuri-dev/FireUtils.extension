@@ -100,10 +100,8 @@
  *     Segurança, Luminárias, Ambientes e Dispositivos de Alarme de
  *     Incêndio) são ignoradas, não dá erro. Selecionar a TAG de um
  *     ambiente vale o mesmo que selecionar o ambiente (resolvido pro
- *     Room por trás). Botão "Atribuir e Gravar" do Dashboard — um clique só
- *     que atribui a seleção e, com ESTRUTURA_ATRIBUIDA confirmando sucesso,
- *     a própria dockpane encadeia um GRAVAR_QUANTITATIVOS em seguida (ver
- *     App.jsx), sem esperar um segundo clique.
+ *     Room por trás). Botão "Atribuir" do box de quantitativos do Dashboard
+ *     (o "Gravar" é um botão separado no mesmo box — ver GRAVAR_QUANTITATIVOS).
  *
  *   { type: "ESTRUTURA_ATRIBUIDA", payload: { ok, erro?, estruturaNome?, marcados?, ignorados? } }
  *     Python -> JS: resultado de um ASSIGN_ESTRUTURA_SELECAO. `ok: false`
@@ -179,10 +177,13 @@
  *     visível e recebe os passos em HIDRANTES_MAPEAR_PROGRESSO. Exige a
  *     classificação já aplicada. Não usa internet.
  *
- *   { type: "HIDRANTES_MAPEAR_PROGRESSO", payload: { instrucao } }
+ *   { type: "HIDRANTES_MAPEAR_PROGRESSO", payload: { instrucao, titulo, acao, dica } }
  *     Python -> JS: o que o usuário deve fazer no Revit agora ("Clique na
  *     bomba de incêndio…") ou o que o plugin está fazendo ("Percorrendo a
- *     rede…"). Várias por mapeamento.
+ *     rede…"). Várias por mapeamento. `acao`: "clique" (um elemento no
+ *     Revit), "selecao" (vários, depois Concluir) ou "processando"; nos dois
+ *     primeiros a dockpane abre o popup grande (HidrantesInstrucaoModal),
+ *     com `titulo`, `instrucao` e `dica` (texto de apoio, pode vir vazio).
  *
  *   { type: "HIDRANTES_MAPEAR_RESULTADO", payload: { ok, ... } }
  *     Python -> JS: fim (ou pausa) de um MAPEAR_TRECHOS/CONTINUAR_MAPEAMENTO.
@@ -203,6 +204,35 @@
  *       { ok: false, categoria, erro }
  *         outra falha: "requisito" (falta classificação, projeto salvo…),
  *         "norma", "licenca", "servidor", ou "cancelado" (Esc no Revit).
+ *
+ *   { type: "IDENTIFICAR_REFERENCIAS" }
+ *     JS -> Python: botão "Identificar referências". Pede no Revit, em
+ *     sequência, a RTI, a bomba e (se o projeto ainda não tem) as válvulas de
+ *     hidrante; o que já está salvo é reaproveitado. Passos em
+ *     HIDRANTES_MAPEAR_PROGRESSO; responde HIDRANTES_REFERENCIAS (com
+ *     `qtdValvulas`/`eidsValvulas`, as válvulas identificadas). É a mesma verificação
+ *     que o Dimensionar faz quando falta alguma referência.
+ *
+ *   { type: "CANCELAR_SELECAO_REVIT" }
+ *     JS -> Python: botão fechar do popup — cancela a seleção em andamento no
+ *     Revit (equivale ao Esc). O Python envia um Esc à janela do Revit e o
+ *     mapeamento termina com HIDRANTES_MAPEAR_RESULTADO/HIDRANTES_REFERENCIAS
+ *     de categoria "cancelado". Sem efeito se não há seleção em andamento.
+ *
+ *   { type: "GET_HIDRANTES_REFERENCIAS" }
+ *     JS -> Python: pede as referências salvas do projeto (RTI, bomba e
+ *     famílias de válvula). "Mapear Trechos" reaproveita a RTI e a bomba
+ *     salvas em vez de pedir o clique de novo. Responde HIDRANTES_REFERENCIAS.
+ *
+ *   { type: "ATUALIZAR_REFERENCIA_HIDRANTE", payload: { qual: "rti" | "bomba" | "valvula" } }
+ *     JS -> Python: o usuário troca só a RTI ou só a bomba, clicando no Revit
+ *     (progresso em HIDRANTES_MAPEAR_PROGRESSO). Responde HIDRANTES_REFERENCIAS.
+ *
+ *   { type: "HIDRANTES_REFERENCIAS", payload }
+ *     Python -> JS: { ok: true, rti, bomba, familiasValvula: string[],
+ *       atualizado?: "rti" | "bomba" }, com rti/bomba = null (nada salvo) ou
+ *       { existe, descricao, eids } (`eids` alimenta o "Localizar"). Em falha:
+ *       { ok: false, categoria, erro } ("cancelado" = Esc no Revit).
  *
  *   { type: "CONTINUAR_MAPEAMENTO" }
  *     JS -> Python: o usuário decidiu ignorar as inconsistências pendentes de
@@ -329,10 +359,9 @@
  *     parâmetro "Estrutura" (ver estrutura_param.py), grava o firedata.json
  *     e envia pro site um lote por (medida, estrutura) — sem seleção
  *     nenhuma (sempre todas as medidas) e sem abrir nenhum outro painel
- *     (nem janela WPF, nem o output window do pyRevit). Não tem botão
- *     próprio na dockpane: App.jsx dispara isso sozinho assim que
- *     ESTRUTURA_ATRIBUIDA confirma sucesso (ver ASSIGN_ESTRUTURA_SELECAO
- *     acima) — "atribuir seleção" e "gravar/enviar" são um clique só.
+ *     (nem janela WPF, nem o output window do pyRevit). Botão "Gravar" do
+ *     box de quantitativos do Dashboard, ao lado do "Atribuir" (ver
+ *     ASSIGN_ESTRUTURA_SELECAO acima) — um não dispara o outro.
  *
  *   { type: "QUANTITATIVOS_GRAVADOS", payload: { ok, erro?,
  *     medidas?: [{ chave, rotulo, estruturaNome, quantidade, enviado, motivo?,
@@ -412,6 +441,11 @@ export const BridgeMessageTypes = {
   CONTINUAR_MAPEAMENTO: "CONTINUAR_MAPEAMENTO",
   HIDRANTES_MAPEAR_PROGRESSO: "HIDRANTES_MAPEAR_PROGRESSO",
   HIDRANTES_MAPEAR_RESULTADO: "HIDRANTES_MAPEAR_RESULTADO",
+  GET_HIDRANTES_REFERENCIAS: "GET_HIDRANTES_REFERENCIAS",
+  CANCELAR_SELECAO_REVIT: "CANCELAR_SELECAO_REVIT",
+  IDENTIFICAR_REFERENCIAS: "IDENTIFICAR_REFERENCIAS",
+  ATUALIZAR_REFERENCIA_HIDRANTE: "ATUALIZAR_REFERENCIA_HIDRANTE",
+  HIDRANTES_REFERENCIAS: "HIDRANTES_REFERENCIAS",
   GET_SAIDAS_OPCOES: "GET_SAIDAS_OPCOES",
   SAIDAS_OPCOES: "SAIDAS_OPCOES",
   IDENTIFICAR_AMBIENTES: "IDENTIFICAR_AMBIENTES",
@@ -438,12 +472,11 @@ export const BridgeMessageTypes = {
   REVIT_LEVELS: "REVIT_LEVELS",
   SET_NIVEIS_CORRELACAO: "SET_NIVEIS_CORRELACAO",
   NIVEIS_CORRELACAO_SAVED: "NIVEIS_CORRELACAO_SAVED",
-  // Material da tubulação + sistema de conexão (BSP roscado x Grooved
-  // ranhurado), por (etapa, tipo de tubo detectado no Revit) — decide o C
-  // de Hazen-Williams e a tabela de Leq de cotovelo/tê no motor (ver
-  // hidrantes/material_conexao.py e dimensionar.ts/leqConexoes.ts). GET
-  // devolve o que já está salvo no projeto (porEtapa: {"t1": {"<pipe_type_id>":
-  // {material, sistema}}, ...}); SET grava a escolha feita na dockpane.
+  // Material da tubulação, por (etapa, tipo de tubo detectado no Revit) —
+  // decide o C de Hazen-Williams no motor (ver hidrantes/material_conexao.py
+  // e dimensionar.ts). GET devolve o que já está salvo no projeto
+  // (porEtapa: {"t1": {"<pipe_type_id>": {material}}, ...}); SET grava a
+  // escolha feita na dockpane.
   GET_MATERIAL_CONEXAO: "GET_MATERIAL_CONEXAO",
   MATERIAL_CONEXAO: "MATERIAL_CONEXAO",
   SET_MATERIAL_CONEXAO: "SET_MATERIAL_CONEXAO",

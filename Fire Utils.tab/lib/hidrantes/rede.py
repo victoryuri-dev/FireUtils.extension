@@ -97,24 +97,55 @@ def eh_equipamento(elem):
     except: return False
 
 
+P_ID_HIDRANTE = u"FireUtils - ID Hidrante"
+ID_HIDRANTE_PENDENTE = u"H-?"   # marcador até o ranking numerar (H-01, H-02...)
+
+
+def eh_acessorio_tubulacao(elem):
+    """True se `elem` for da categoria Acessórios de tubulação."""
+    try:
+        cat = elem.Category
+        if not cat: return False
+        cat_id = cat.Id
+        cat_int = cat_id.Value if hasattr(cat_id, "Value") else cat_id.IntegerValue
+        return cat_int == int(BuiltInCategory.OST_PipeAccessory)
+    except: return False
+
+
+def tem_id_hidrante(elem):
+    """True se o parâmetro 'FireUtils - ID Hidrante' existe e está preenchido."""
+    try:
+        p = elem.LookupParameter(P_ID_HIDRANTE)
+        return bool(p and p.AsString())
+    except: return False
+
+
 def eh_valvula_hidrante(elem):
-    """True se `elem` for uma instância da família 'Valvula para Hidrante'
-    (lib/family_library/Hidrantes/) - fim de uma rota de recalque na
-    travessia em árvore (percorre_rotas_hidrantes)."""
+    """True se `elem` for uma válvula de hidrante - fim de uma rota de
+    recalque na travessia em árvore (percorre_rotas_hidrantes).
+
+    Critério principal, independente da família do template: Acessório de
+    tubulação com 'FireUtils - ID Hidrante' preenchido (gravado por "Mapear
+    Trechos", inclusive nas válvulas que o usuário clica quando o projeto
+    ainda não tem nenhuma marcada). Mantém por compatibilidade a família
+    'Valvula para Hidrante' (lib/family_library/Hidrantes/), que vale
+    mesmo sem o parâmetro preenchido."""
     if not isinstance(elem, FamilyInstance):
         return False
+    if eh_acessorio_tubulacao(elem) and tem_id_hidrante(elem):
+        return True
     try:
         return elem.Symbol.Family.Name == _NOME_FAMILIA_VALVULA
     except: return False
 
 
 def todas_valvulas_hidrante(doc):
-    """Todas as instâncias de 'Valvula para Hidrante' no projeto inteiro,
-    independente de estarem conectadas à rede de recalque - usado por
-    "Mapear Trechos" pra achar válvulas que existem no modelo mas nunca
-    foram alcançadas por percorre_rotas_hidrantes (sinal de que a rede
-    está quebrada em algum ponto antes delas, não só um galho morto sem
-    válvula nenhuma)."""
+    """Todas as válvulas de hidrante do projeto inteiro (ver
+    eh_valvula_hidrante), independente de estarem conectadas à rede de
+    recalque - usado por "Mapear Trechos" pra achar válvulas que existem
+    no modelo mas nunca foram alcançadas por percorre_rotas_hidrantes
+    (sinal de que a rede está quebrada em algum ponto antes delas, não só
+    um galho morto sem válvula nenhuma)."""
     return [e for e in FilteredElementCollector(doc).OfClass(FamilyInstance).ToElements()
             if eh_valvula_hidrante(e)]
 
@@ -662,7 +693,7 @@ def _angulo_cotovelo(elem):
         return None
 
 
-def get_tipo_conexao(elem, d_mm=None, sistema=None):
+def get_tipo_conexao(elem, d_mm=None):
     """
     Classifica uma conexão/fitting de tubulação (cotovelo, tê, redução,
     tampão, união, luva Y) pelo tipo NATIVO do Revit — o PartType da
@@ -676,13 +707,6 @@ def get_tipo_conexao(elem, d_mm=None, sistema=None):
     d_mm, se informado, é o diâmetro nominal (mm) já resolvido pelo
     chamador pra este elemento (get_diametro_no_trecho) — usado só pra
     decidir qual dos dois lados de uma redução é o "outro" (d2_mm).
-
-    sistema ("bsp"|"grooved", default "bsp" se None) já vem RESOLVIDO pelo
-    chamador — material_conexao.get_escolha(dados, etapa, pipe_type_id),
-    porque sistema de conexão agora é escolhido junto do material, por
-    (etapa, tipo de tubo), não mais por diâmetro isolado (ver
-    hidrantes/material_conexao.py). Esta função só carimba o valor no
-    resultado; não faz lookup nenhum sozinha.
 
     Retorna None se o elemento não for uma conexão classificável assim
     (categoria diferente de "Conexões de Tubulação", ou PartType sem
@@ -702,8 +726,7 @@ def get_tipo_conexao(elem, d_mm=None, sistema=None):
     Retorna, caso contrário:
         {"tipo": "cotovelo"|"tee"|"transicao"|"tampao"|"uniao"|"luva_y",
          "angulo_graus": float|None,   # só cotovelo
-         "d2_mm": float|None,          # só transição
-         "sistema": "bsp"|"grooved"}   # vem de sistema_por_diametro, por d_mm
+         "d2_mm": float|None}          # só transição
     """
     global _CATS_CONEXAO, _MAPA_PART_TYPE_CONEXAO
 
@@ -768,10 +791,7 @@ def get_tipo_conexao(elem, d_mm=None, sistema=None):
     except Exception:
         return None
 
-    resultado = {
-        u"tipo": tipo, u"angulo_graus": None, u"d2_mm": None,
-        u"sistema": sistema if sistema in (u"bsp", u"grooved") else u"bsp",
-    }
+    resultado = {u"tipo": tipo, u"angulo_graus": None, u"d2_mm": None}
 
     if tipo == u"cotovelo":
         resultado[u"angulo_graus"] = _angulo_cotovelo(elem)
