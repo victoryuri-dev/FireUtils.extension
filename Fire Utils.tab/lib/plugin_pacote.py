@@ -350,6 +350,13 @@ def classificar_reinicio(mudancas, alcance):
     return nivel
 
 
+def motivos_do_reinicio(mudancas, alcance, limite=8):
+    """Arquivos alterados que fazem o pacote pedir o reinício do Revit (os que a
+    dockpane tem carregados). Só para a pessoa/desenvolvedor entender o porquê."""
+    achados = sorted(c for c in mudancas if c in alcance or c in _ARQUIVOS_DO_PAINEL)
+    return achados[:limite]
+
+
 # ---------------------------------------------------------------------------
 # .NET (só dentro do Revit)
 # ---------------------------------------------------------------------------
@@ -497,6 +504,7 @@ def _aplicar(preparo, arquivos, raiz, versao):
 
     alcance = alcance_do_painel(_modulos_carregados(raiz), ler_fonte, arquivos_lib)
     nivel = classificar_reinicio(mudancas, alcance)
+    motivos = motivos_do_reinicio(mudancas, alcance) if nivel == u"revit" else []
 
     for rel in arquivos:
         destino = os.path.join(raiz, *rel.split(u"/"))
@@ -525,7 +533,7 @@ def _aplicar(preparo, arquivos, raiz, versao):
 
     with io.open(os.path.join(raiz, u"VERSION"), u"w", encoding=u"utf-8") as arquivo:
         arquivo.write(versao)
-    return nivel
+    return nivel, motivos
 
 
 def _recarregar_pyrevit():
@@ -649,7 +657,7 @@ def _executar(dados, fila_acoes, postar_mensagem):
             raise _Falha(erro)
 
         progresso(u"aplicando")
-        reinicio = _aplicar(preparo, arquivos, plugin_versao.raiz_da_extensao(), dados[u"versao"])
+        reinicio, motivos = _aplicar(preparo, arquivos, plugin_versao.raiz_da_extensao(), dados[u"versao"])
     finally:
         # Pacote e preparo não ficam no disco: uma só versão, a instalada.
         if os.path.isfile(caminho_zip):
@@ -660,4 +668,5 @@ def _executar(dados, fila_acoes, postar_mensagem):
         if os.path.isdir(preparo):
             shutil.rmtree(preparo, True)
 
-    return {u"ok": True, u"estado": u"aplicada", u"versao": dados[u"versao"], u"reinicio": reinicio}
+    return {u"ok": True, u"estado": u"aplicada", u"versao": dados[u"versao"], u"reinicio": reinicio,
+            u"motivos": motivos}

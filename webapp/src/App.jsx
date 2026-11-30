@@ -142,7 +142,10 @@ export default function App() {
   const [estadoAtualizacao, setEstadoAtualizacao] = useState(() => {
     const guardado = lerAvisoPosAtualizacao();
     return guardado
-      ? { fase: "aplicada", versao: guardado.versao, reinicio: guardado.reinicio, recarga: guardado.recarga }
+      ? {
+          fase: "aplicada", versao: guardado.versao, reinicio: guardado.reinicio, recarga: guardado.recarga,
+          recarregado: guardado.recarregado,
+        }
       : null;
   });
   const [faixaConcluidaOculta, setFaixaConcluidaOculta] = useState(false);
@@ -430,8 +433,15 @@ export default function App() {
   // continua depois do recarregamento: o pyRevit recarrega, mas o código da
   // dockpane só muda quando o Revit reinicia.
   function recarregarPyrevit() {
-    if (estadoAtualizacao?.reinicio !== "revit") limparAvisoPosAtualizacao();
-    setEstadoAtualizacao((anterior) => ({ ...anterior, fase: "recarregando" }));
+    if (estadoAtualizacao?.reinicio !== "revit") {
+      limparAvisoPosAtualizacao();
+    } else {
+      // Continua pedindo o reinício do Revit, mas já sem o botão do pyRevit.
+      guardarAvisoPosAtualizacao({
+        versao: estadoAtualizacao.versao, reinicio: "revit", recarga: estadoAtualizacao.recarga, recarregado: true,
+      });
+    }
+    setEstadoAtualizacao((anterior) => ({ ...anterior, fase: "recarregando", recarregado: true }));
     postToHost(BridgeMessageTypes.RECARREGAR_PYREVIT, {});
     recargaPyrevitRef.current = window.setTimeout(() => window.location.reload(), ATRASO_RECARGA_MS);
   }

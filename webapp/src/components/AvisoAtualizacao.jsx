@@ -33,9 +33,9 @@ export default function AvisoAtualizacao({
   } else if (fase === "aplicada" && estado.reinicio === "pyrevit") {
     acao = <button type="button" className="aviso-atualizacao-botao" onClick={onRecarregarPyrevit}>Reiniciar pyRevit e aplicar</button>;
   } else if (fase === "aplicada" && estado.reinicio !== "nenhum") {
-    // Pede reiniciar o Revit: o que dá para aplicar agora é recarregar o pyRevit;
-    // a faixa continua até o Revit reiniciar.
-    acao = <button type="button" className="aviso-atualizacao-botao" onClick={onRecarregarPyrevit}>Reiniciar pyRevit</button>;
+    // Pede reiniciar o Revit: o que dá para aplicar agora é recarregar o pyRevit
+    // (some o botão depois); a faixa continua até o Revit reiniciar.
+    acao = estado.recarregado ? null : <button type="button" className="aviso-atualizacao-botao" onClick={onRecarregarPyrevit}>Reiniciar pyRevit</button>;
   } else if (fase === "aplicada" && estado.reinicio === "nenhum") {
     acao = <button type="button" className="aviso-atualizacao-botao" onClick={onRecarregarPagina}>Recarregar painel</button>;
   } else if (concluidaSemAcao) {
@@ -45,7 +45,10 @@ export default function AvisoAtualizacao({
   return (
     <div className="aviso-atualizacao" role="status">
       <div className="aviso-atualizacao-corpo">
-        <span className="aviso-atualizacao-texto">
+        <span
+          className="aviso-atualizacao-texto"
+          title={estado?.motivos?.length ? `Arquivos que exigem reiniciar o Revit:\n${estado.motivos.join("\n")}` : undefined}
+        >
           {fase ? textoDoEstado(estado) : <>Nova versão do Fire Utils disponível: <strong>{versaoNova}</strong></>}
         </span>
         {ocupado && fase !== "recarregando" && (

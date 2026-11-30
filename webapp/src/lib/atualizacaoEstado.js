@@ -38,7 +38,9 @@ export function textoDoEstado(estado) {
           ? "O pyRevit não recarregou sozinho. Salve o projeto e use o botão Recarregar da aba pyRevit, no Revit."
           : `Atualização${v} pronta. Salve o projeto e reinicie o pyRevit para aplicá-la.`;
       }
-      return `Atualização${v} instalada. Salve o projeto e reinicie o Revit para concluir. Até lá, o painel continua funcionando.`;
+      return estado.recarregado
+        ? `Atualização${v} instalada e pyRevit recarregado. Falta só reiniciar o Revit para concluir: salve o projeto e abra-o de novo. Até lá, o painel continua funcionando.`
+        : `Atualização${v} instalada. Salve o projeto e reinicie o Revit para concluir. Até lá, o painel continua funcionando.`;
     case "agendada":
       return `Atualização${v} baixada. Ela será instalada quando você fechar o Revit; salve o projeto antes.`;
     case "manual":
@@ -64,6 +66,8 @@ export function estadoDaMensagem(tipo, payload) {
           versao: p.versao,
           reinicio: p.reinicio,
           recarga: p.recarga,
+          motivos: p.motivos,
+          recarregado: p.recarregado,
         }
       : { fase: "erro", erro: p.erro };
   }
