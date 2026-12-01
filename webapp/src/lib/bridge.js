@@ -406,19 +406,25 @@
  *     pra essa estrutura, pronta pra reabrir o painel já no estado salvo.
  *
  *   { type: "REVIT_LEVELS", payload: { levels: [{ uniqueId, nome, elevacao }],
- *     correlacao: [{ pavimentoId, nivelUniqueId, nivelNome }], erro? } }
+ *     correlacao: [{ pavimentoId, origemId, nivelUniqueId, nivelNome }], erro? } }
  *     Python -> JS: resposta de GET_REVIT_LEVELS. `correlacao` é a
  *     correlação salva por último (ver SET_NIVEIS_CORRELACAO) — vazia se
  *     a estrutura nunca foi correlacionada ainda.
  *
  *   { type: "SET_NIVEIS_CORRELACAO", payload: { estruturaId,
- *     correlacao: [{ pavimentoId, nivelUniqueId, nivelNome }] } }
+ *     correlacao: [{ pavimentoId, origemId, nivelUniqueId, nivelNome }] } }
  *     JS -> Python: grava a correlação Nível do Revit <-> Pavimento do
  *     FireUtils no firedata.json do documento ativo, por estrutura — fica
  *     só local (não vai pro Supabase): um `Level` é um elemento deste
  *     documento Revit, não faz sentido compartilhar entre documentos
  *     diferentes vinculados à mesma estrutura. Chave persistida é o
  *     `Level.UniqueId` (sobrevive a um rename do nível no Revit).
+ *     `pavimentoId` é o destino de verdade (o que quantitativos_core.py e
+ *     companhia resolvem) — pode repetir entre entradas quando um mezanino
+ *     (CorrelacaoNiveisModal.jsx) resolve pro mesmo pavimento do seu
+ *     hospedeiro. `origemId` é só a identidade da LINHA da tela (o
+ *     pavimento, ou o mezanino) — nunca lido fora do próprio modal, serve
+ *     só pra reconstruir qual par pertence a qual linha ao reabrir.
  *
  *   { type: "NIVEIS_CORRELACAO_SAVED", payload: { ok, erro? } }
  *     Python -> JS: resultado de um SET_NIVEIS_CORRELACAO.

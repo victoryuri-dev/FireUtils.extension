@@ -312,5 +312,14 @@ export function dashboardEstrutura(linha, estruturaId) {
     // pavimentos/subsolos da estrutura, não só da altura já resolvida.
     nPavimentos: paraNumero(estrutura.nPavimentos),
     nSubsolos: paraNumero(estrutura.nSubsolos),
+    // Mezaninos que NÃO contam como pavimento (ver data/mezanino.js no
+    // site — um que passa do limite vira pavimento de verdade lá, com o
+    // mesmo id padrão "-P{n}", e some desta lista) — usado só pela tela
+    // "Correlacionar Níveis" (CorrelacaoNiveisModal.jsx), pra oferecer uma
+    // linha própria pro Nível do Revit do mezanino, resolvendo pro
+    // pavimentoId do hospedeiro (nunca um pavimento à parte).
+    mezaninos: (estrutura.mezaninos || [])
+      .filter((m) => m && m.id && m.hospedeiroId)
+      .map((m) => ({ id: m.id, nome: m.nome || "Mezanino", hospedeiroId: m.hospedeiroId })),
   };
 }
