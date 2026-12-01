@@ -1,15 +1,12 @@
 // extintoresCapacidadeMinima.js — capacidade extintora mínima e distância
 // máxima a percorrer por classe de incêndio A/B, conforme o nível de risco
-// (extintores portáteis), portado pra dockpane do mesmo jeito que
-// hidrantesClassificacao.js porta a Tabela 3 de Hidrantes: fonte de
-// verdade em ETOS.FireUtils/src/data/extintores_calc.js (função
-// capacidadeMinimaPorRisco). Tabela de referência comum a vários Corpos de
-// Bombeiros estaduais (mesmo texto-base citado pela NT 21 CBMMA e pela
-// NBR 12693) — valores gerais, não variam por estado, por isso não vem do
-// Supabase (normasCentral.js) como o resto da norma de Extintores. A
-// distância da classe A coincide com DISTANCIA_MAXIMA.portatil (mesma
-// tabela, vista por dois ângulos); a da classe B é fixa em 15 m,
-// independente do risco.
+// (extintores portáteis).
+//
+// Os valores VARIAM por estado (ex.: MA e PB têm distâncias diferentes) e vêm
+// da norma de Extintores do estado no Supabase (`capacidade_por_nivel`, ver
+// normasCentral.js: getExtintoresNorma) — use `capacidadeDoNivel`. A tabela
+// abaixo é só o último recurso, para uma norma que ainda não traz esse campo.
+// Não confie nela para um estado específico.
 
 export const CAPACIDADE_MINIMA_POR_RISCO = {
   A: {
@@ -29,4 +26,19 @@ export const CAPACIDADE_MINIMA_POR_RISCO = {
  * ("baixo"/"medio"/"alto") — ver CAPACIDADE_MINIMA_POR_RISCO acima. */
 export function capacidadeMinimaPorRisco(risco, classeIncendio) {
   return CAPACIDADE_MINIMA_POR_RISCO[classeIncendio]?.[risco] ?? null;
+}
+
+/**
+ * Capacidade mínima e distância máxima de uma classe ("A" ou "B") para o risco,
+ * segundo a norma do estado do projeto. Quando o nível tem mais de uma opção
+ * (ex.: PB, risco alto), vale a primeira. Cai na tabela fixa só se a norma não
+ * trouxer `capacidade_por_nivel`.
+ *
+ * @param norma  retorno de getExtintoresNorma(uf)
+ * @returns {{ capacidade: string, distanciaMaxima: number }|null}
+ */
+export function capacidadeDoNivel(norma, risco, classeIncendio) {
+  const nivel = norma?.capacidade_por_nivel?.[risco];
+  const entrada = Array.isArray(nivel) ? nivel[0] : nivel;
+  return entrada?.[classeIncendio] ?? capacidadeMinimaPorRisco(risco, classeIncendio);
 }

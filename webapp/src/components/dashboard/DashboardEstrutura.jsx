@@ -8,7 +8,7 @@ import { formatarArea, formatarMetros, formatarCargaIncendio } from "../../lib/f
 import { fmtNum } from "../../lib/numero";
 import { dadosHidrantes, pavimentosCompletos, sistemasAtivos } from "../../lib/projetoDados";
 import { getSeNorma, getExtintoresNorma } from "../../lib/normasCentral";
-import { capacidadeMinimaPorRisco } from "../../lib/extintoresCapacidadeMinima";
+import { capacidadeDoNivel } from "../../lib/extintoresCapacidadeMinima";
 import { contarSaidasPavimento, getDistanciaPavimento, tipoEscadaEstrutura } from "../../data/se_calc";
 import { postToHost, escutarMensagensDoHost, BridgeMessageTypes } from "../../lib/bridge";
 import hydrantIconSvg from "../../assets/icons/hydrant-icon.svg?raw";
@@ -72,11 +72,11 @@ function classificarRiscoChave(cargaIncendio, limiares) {
 }
 
 /** "X-A:X-B" — capacidade extintora mínima combinada (classes A e B) pro
- * risco atual, extintores portáteis (ver CAPACIDADE_MINIMA_POR_RISCO em
- * lib/extintoresCapacidadeMinima.js). */
-function capacidadePortatilCombinada(riscoChave) {
-  const a = capacidadeMinimaPorRisco(riscoChave, "A");
-  const b = capacidadeMinimaPorRisco(riscoChave, "B");
+ * risco atual, extintores portáteis, segundo a norma do estado do projeto
+ * (ver capacidadeDoNivel em lib/extintoresCapacidadeMinima.js). */
+function capacidadePortatilCombinada(norma, riscoChave) {
+  const a = capacidadeDoNivel(norma, riscoChave, "A");
+  const b = capacidadeDoNivel(norma, riscoChave, "B");
   if (!a || !b) return "—";
   return `${a.capacidade}:${b.capacidade}`;
 }
@@ -100,8 +100,8 @@ function CartaoExtintores({ norma, cargaIncendio }) {
   }
 
   const riscoChave = classificarRiscoChave(cargaIncendio, norma.LIMIARES_RISCO);
-  const distanciaA = capacidadeMinimaPorRisco(riscoChave, "A");
-  const distanciaB = capacidadeMinimaPorRisco(riscoChave, "B");
+  const distanciaA = capacidadeDoNivel(norma, riscoChave, "A");
+  const distanciaB = capacidadeDoNivel(norma, riscoChave, "B");
 
   return (
     <div className="cartao-info">
@@ -109,7 +109,7 @@ function CartaoExtintores({ norma, cargaIncendio }) {
       <dl>
         <div>
           <dt>Capacidade Mínima:</dt>
-          <dd>{capacidadePortatilCombinada(riscoChave)}</dd>
+          <dd>{capacidadePortatilCombinada(norma, riscoChave)}</dd>
         </div>
       </dl>
       <div className="cartao-info-grupo">
