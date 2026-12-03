@@ -1,4 +1,5 @@
 import Icon from "../Icon";
+import InfoTip from "../InfoTip";
 import checkStrokeIconSvg from "../../assets/icons/check-stroke-icon.svg?raw";
 import { fmtNum } from "../../lib/numero";
 
@@ -28,8 +29,8 @@ function ValorOperacao({ rotulo, valor, unidade, conversao }) {
       <div className="hid-ponto-operacao-linha">
         <span className="hid-ponto-operacao-valor">{valor}</span>
         <span className="hid-ponto-operacao-unidade">{unidade}</span>
-        {conversao && <span className="hid-ponto-operacao-unidade">· {conversao}</span>}
       </div>
+      {conversao && <div className="hid-ponto-operacao-conv">{conversao}</div>}
     </div>
   );
 }
@@ -39,9 +40,12 @@ function ValorOperacao({ rotulo, valor, unidade, conversao }) {
 function PontoDeOperacao({ qt, ht }) {
   const qtM3h = qt != null ? (qt / 1000) * 60 : null;
   return (
-    <div className="hid-secao">
-      <p className="dashboard-subtitulo">Ponto de Operação do Sistema</p>
-      <p className="hid-secao-desc">Vazão e altura manométrica que a bomba deve atender.</p>
+    <div className="hid-grupo">
+    <div className="cartao-info">
+      <h3 className="hid-titulo-dica">
+        Ponto de operação do sistema
+        <InfoTip align="start" text="Vazão e altura manométrica que a bomba deve atender." />
+      </h3>
       <div className="hid-ponto-operacao">
         <ValorOperacao
           rotulo="Vazão (Q)"
@@ -56,6 +60,7 @@ function PontoDeOperacao({ qt, ht }) {
           conversao={ht != null ? `${fmtNum(ht * 9.80665, 1)} kPa` : null}
         />
       </div>
+    </div>
     </div>
   );
 }
@@ -101,7 +106,7 @@ function Acionamento({ valor, onChange }) {
 
 function Dado({ rotulo, valor, unidade, tom }) {
   return (
-    <div>
+    <div className="hid-dado-linha">
       <div className="hid-espec-label">{rotulo}</div>
       <div className={`hid-dado-valor ${tom ? `hid-dado-valor-${tom}` : ""}`}>
         <span>{valor}</span>
@@ -165,9 +170,12 @@ function BombasDoSistema({
   const qtM3h = qt != null ? (qt / 1000) * 60 : null;
 
   return (
-    <div className="hid-secao">
-      <p className="dashboard-subtitulo">Bombas do Sistema</p>
-      <p className="hid-secao-desc">Ative as bombas que a casa de bombas terá; a especificação de cada uma aparece logo abaixo.</p>
+    <div className="hid-grupo">
+    <div className="cartao-info">
+      <h3 className="hid-titulo-dica">
+        Bombas do sistema
+        <InfoTip align="start" text="Ative as bombas que a casa de bombas terá; a especificação de cada uma aparece logo abaixo." />
+      </h3>
 
       <div className="hid-bomba-grid">
         <div className="hid-bomba-coluna">
@@ -177,7 +185,7 @@ function BombasDoSistema({
               <Acionamento valor={bombaAcionamento} onChange={onChangeBombaAcionamento} />
               <Dado rotulo="Vazão" valor={qtM3h != null ? f2(qtM3h) : "—"} unidade={qtM3h != null ? `m³/h · ${lpm(qtM3h)}` : ""} />
               <Dado rotulo="Pressão" valor={ht != null ? f2(ht) : "—"} unidade={ht != null ? `mca · ${kpa(ht)}` : ""} />
-              <Campo rotulo="Eficiência Global (η)" sufixo="%" placeholder="ex.: 65" {...campoEficiencia} />
+              <Campo rotulo={<>Eficiência Global <span className="hid-sim">(η)</span></>} sufixo="%" placeholder="ex.: 65" {...campoEficiencia} />
               <Dado rotulo="Potência Calculada" valor={potCv != null ? f2(potCv) : "—"} unidade={potCv != null ? "cv" : "informe a eficiência"} tom={potCv == null ? "amber" : undefined} />
               <Campo rotulo="Potência Adotada" sufixo="cv" placeholder="ex.: 5" {...campoPotenciaAdotada} />
             </EspecBomba>
@@ -197,7 +205,7 @@ function BombasDoSistema({
               <Acionamento valor={bombaReservaAcionamento} onChange={onChangeBombaReservaAcionamento} />
               <Dado rotulo="Vazão" valor={qtM3h != null ? f2(qtM3h) : "—"} unidade={qtM3h != null ? `m³/h · ${lpm(qtM3h)}` : ""} />
               <Dado rotulo="Pressão" valor={ht != null ? f2(ht) : "—"} unidade={ht != null ? `mca · ${kpa(ht)}` : ""} />
-              <Dado rotulo="Eficiência Global (η)" valor={campoEficiencia.value || "—"} unidade={campoEficiencia.value ? "%" : ""} />
+              <Dado rotulo={<>Eficiência Global <span className="hid-sim">(η)</span></>} valor={campoEficiencia.value || "—"} unidade={campoEficiencia.value ? "%" : ""} />
               <Dado rotulo="Potência" valor={campoPotenciaAdotada.value || "—"} unidade={campoPotenciaAdotada.value ? "cv" : ""} />
             </EspecBomba>
           )}
@@ -214,6 +222,7 @@ function BombasDoSistema({
           )}
         </div>
       </div>
+    </div>
     </div>
   );
 }
